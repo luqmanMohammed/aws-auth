@@ -143,7 +143,7 @@ mod tests {
     /// no portable way to set an mtime from std, so the tests needing one are unix only.
     #[cfg(unix)]
     fn set_age_days(path: &Path, days: i64) {
-        let when = jiff::Zoned::now() - SignedDuration::from_hours(days * 24);
+        let when = jiff::ZonedDateTime::now() - SignedDuration::from_hours(days * 24);
         let status = std::process::Command::new("touch")
             .arg("-t")
             .arg(when.strftime("%Y%m%d%H%M.%S").to_string())
