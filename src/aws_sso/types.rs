@@ -1,6 +1,7 @@
 use aws_sdk_ssooidc::config::Credentials;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct CredentialsWrapper {
@@ -27,7 +28,9 @@ impl From<CredentialsWrapper> for Credentials {
             value.access_key_id,
             value.secret_access_key,
             value.session_token,
-            value.expires_after.map(Into::into),
+            value
+                .expires_after
+                .map(|expiry| expiry.try_into().unwrap_or(SystemTime::UNIX_EPOCH)),
             "credential-wrapper",
         )
     }
