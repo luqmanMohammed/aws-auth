@@ -9,18 +9,17 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - uses: dependabot/fetch-metadata@v3
+      - uses: dependabot/fetch-metadata@v3.1.0
         id: metadata
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Patch updates only, and never the AWS SDK. The test suite covers this crate's own
-      # logic rather than its conversation with AWS, so an SDK change can pass every check
-      # here and still alter credential handling.
+      # Patch updates only, and never actions: an action bump is new third-party code running
+      # with this repository's secrets, and the point of actions.lock is that someone reads it first.
       - name: Enable auto-merge
         if: |
           steps.metadata.outputs.update-type == 'version-update:semver-patch' &&
-          !contains(steps.metadata.outputs.dependency-names, 'aws-')
+          steps.metadata.outputs.package-ecosystem != 'github_actions'
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -29,7 +28,7 @@ jobs:
       - name: Explain why it was left open
         if: |
           steps.metadata.outputs.update-type != 'version-update:semver-patch' ||
-          contains(steps.metadata.outputs.dependency-names, 'aws-')
+          steps.metadata.outputs.package-ecosystem == 'github_actions'
         run: |
           echo "Left for review: ${{ steps.metadata.outputs.update-type }}" \
                "for ${{ steps.metadata.outputs.dependency-names }}" >> "$GITHUB_STEP_SUMMARY"

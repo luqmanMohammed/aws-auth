@@ -12,8 +12,7 @@ updates:
       include: scope
     open-pull-requests-limit: 5
     groups:
-      # Held separate because these are reviewed by hand rather than auto-merged, and
-      # because the aws-sdk crates release in lockstep.
+      # Held separate because the aws-sdk crates release in lockstep.
       aws-sdk:
         patterns: ["aws-*"]
       cargo:
