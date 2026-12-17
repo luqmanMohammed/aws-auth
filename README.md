@@ -159,6 +159,23 @@ Before 0.7 they sat directly in `eks/`; those are no longer read, so remove them
 `rm <config-dir>/eks/eks-*`. `--eks-expiry` tunes the
 token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS accepts; default 14m20s).
 
+#### Shell integration (zsh)
+
+[`scripts/aws-auth-eks.zsh`](scripts/aws-auth-eks.zsh) switches a shell between contexts:
+
+```sh
+source /path/to/aws-auth/scripts/aws-auth-eks.zsh
+setopt prompt_subst
+RPS1='$(kctx_status)'"$RPS1"     # shows [context|namespace]
+```
+
+- `kctx` picks a context interactively; `kctx np` or `kctx np kube-system` skip the picker.
+  It points `KUBECONFIG` at `aws-auth eks context path`. A namespace given is taken as is;
+  without one, `kubectl config view` reads the context's saved namespace, or it is `default`. Redefining or refreshing the context
+  updates the file, so every shell on it follows.
+- `kctx_clean` leaves the context.
+- `kctx_status` only reads environment variables, so the prompt never calls kubectl.
+
 ### batch exec
 
 ```sh
