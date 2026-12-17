@@ -225,11 +225,11 @@ mod tests {
         assert_eq!(target.cluster.as_deref(), Some("np-london"));
         assert_eq!(
             target.session.sso.dirs.config_dir(),
-            Some(Path::new("/config"))
+            Some(std::path::absolute("/config").unwrap().as_path())
         );
         assert_eq!(
             target.session.sso.dirs.sso_cache_dir(),
-            Some(Path::new("/sso"))
+            Some(std::path::absolute("/sso").unwrap().as_path())
         );
     }
 
@@ -298,7 +298,11 @@ mod tests {
     fn a_custom_config_dir_is_passed_to_the_plugin() {
         let sso_dirs = sso_dirs(Some("/tmp/scratch"), None);
         let value = render_value(None, &sso_dirs);
-        assert_eq!(plugin_args(&value)[10..], ["--config-dir", "/tmp/scratch"]);
+        let config_dir = std::path::absolute("/tmp/scratch").unwrap();
+        assert_eq!(
+            plugin_args(&value)[10..],
+            ["--config-dir", config_dir.to_str().unwrap()]
+        );
     }
 
     #[test]

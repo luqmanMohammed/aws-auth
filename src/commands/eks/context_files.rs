@@ -323,9 +323,10 @@ mod tests {
                 .any(|pair| pair == ["--config-dir", config_dir.to_str().unwrap()]),
             "{args:?}"
         );
+        let sso_cache_dir = std::path::absolute("/sso").unwrap();
         assert!(
             args.windows(2)
-                .any(|pair| pair == ["--sso-cache-dir", "/sso"]),
+                .any(|pair| pair == ["--sso-cache-dir", sso_cache_dir.to_str().unwrap()]),
             "{args:?}"
         );
     }
