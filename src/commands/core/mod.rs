@@ -35,19 +35,20 @@ impl From<AwsSsoManagerError> for Error {
 }
 
 pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
-    let common_args = command.get_common_args();
-    let config_dir = resolve_config_dir(common_args.config_dir.as_deref())?;
-    let mut sso_manager = build_sso_mgr_cached(&config_dir, common_args.sso_cache_dir.as_deref())?;
+    let assume_args = command.assume_role_args();
+    let session = &assume_args.session;
+    let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
+    let mut sso_manager = build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
     let mut alias_provider = alias_providers::build_alias_provider(&config_dir);
-    let assume_identity = resolve_assume_identifier(&mut alias_provider, common_args)
+    let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.assume_input)
         .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
 
     let mut credential_resolver = || {
         sso_manager.assume_role(
             assume_identity.account,
             assume_identity.role,
-            common_args.refresh_sts_token,
-            common_args.ignore_cache,
+            session.refresh_sts_token,
+            session.sso.ignore_cache,
         )
     };
 
@@ -64,7 +65,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
                     account: assume_identity.account,
                     role: assume_identity.role,
                     cluster,
-                    region: Region::new(common_args.region.clone()),
+                    region: Region::new(assume_args.region.clone()),
                     eks_cache_dir: eks_cache_dir.as_deref(),
                     config_dir: &config_dir,
                     expiry: *eks_expiry,
@@ -76,7 +77,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: Region::new(common_args.region.clone()),
+                    region: Region::new(assume_args.region.clone()),
                     output,
                 },
             );
@@ -86,7 +87,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: Region::new(common_args.region.clone()),
+                    region: Region::new(assume_args.region.clone()),
                     arguments: arguments.clone(),
                 },
             )?;

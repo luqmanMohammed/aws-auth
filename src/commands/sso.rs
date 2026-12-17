@@ -26,14 +26,17 @@ impl From<AwsSsoManagerError> for Error {
 
 pub fn exec_sso(subcommand: Sso) -> Result<(), Error> {
     match subcommand {
-        Sso::ListAccounts { common, formatting } => {
-            let config_dir = resolve_config_dir(common.config_dir.as_deref())?;
+        Sso::ListAccounts {
+            session,
+            formatting,
+        } => {
+            let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
             let mut sso_manager =
-                build_sso_mgr_cached(&config_dir, common.sso_cache_dir.as_deref())?;
+                build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
 
             let accounts = sso_manager.list_accounts(ListingCache::from_flags(
-                common.ignore_cache,
-                common.refresh_list,
+                session.sso.ignore_cache,
+                session.refresh_list,
             ))?;
 
             let omit_fields: Vec<&str> =
@@ -75,17 +78,17 @@ pub fn exec_sso(subcommand: Sso) -> Result<(), Error> {
             Ok(())
         }
         Sso::ListAccountRoles {
-            common,
+            session,
             account,
             formatting,
         } => {
-            let config_dir = resolve_config_dir(common.config_dir.as_deref())?;
+            let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
             let mut sso_manager =
-                build_sso_mgr_cached(&config_dir, common.sso_cache_dir.as_deref())?;
+                build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
 
             let roles = sso_manager.list_account_roles(
                 &account,
-                ListingCache::from_flags(common.ignore_cache, common.refresh_list),
+                ListingCache::from_flags(session.sso.ignore_cache, session.refresh_list),
             )?;
 
             let omit_fields: Vec<&str> =

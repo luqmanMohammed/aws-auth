@@ -1,7 +1,7 @@
 use crate::aws_sso::config::CacheBackend;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use jiff::SignedDuration;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// AWS-Auth: A CLI tool for AWS authentication and credential management
 ///
@@ -133,24 +133,49 @@ pub struct AssumeInput {
     pub alias: Option<String>,
 }
 
-/// Common arguments shared across multiple commands
+/// Where aws-auth keeps its configuration
 #[derive(Args)]
-pub struct CommonArgs {
-    /// Input parameters for assuming an AWS role
-    #[command(flatten)]
-    pub assume_input: AssumeInput,
-
-    /// Custom directory for storing SSO authentication tokens
-    /// Defaults to standard AWS SSO cache location if not specified
-    /// Default: Value specified for config-dir
-    #[arg(long)]
-    pub sso_cache_dir: Option<PathBuf>,
-
+pub struct ConfigDirArgs {
     /// Custom directory for AWS Auth configuration
     /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
     /// Default: ~/.aws-auth
     #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
     pub config_dir: Option<PathBuf>,
+}
+
+impl ConfigDirArgs {
+    pub fn config_dir(&self) -> Option<&Path> {
+        self.config_dir.as_deref()
+    }
+}
+
+/// Where aws-auth keeps its configuration and the SSO session
+#[derive(Args)]
+pub struct SsoDirsArgs {
+    #[command(flatten)]
+    pub config: ConfigDirArgs,
+
+    /// Custom directory for storing SSO authentication tokens
+    /// Default: Value specified for config-dir
+    #[arg(long)]
+    pub sso_cache_dir: Option<PathBuf>,
+}
+
+impl SsoDirsArgs {
+    pub fn config_dir(&self) -> Option<&Path> {
+        self.config.config_dir()
+    }
+
+    pub fn sso_cache_dir(&self) -> Option<&Path> {
+        self.sso_cache_dir.as_deref()
+    }
+}
+
+/// Signing in to AWS SSO
+#[derive(Args)]
+pub struct SsoSessionArgs {
+    #[command(flatten)]
+    pub dirs: SsoDirsArgs,
 
     /// Force new credential retrieval instead of using cached credentials
     /// Discards the SSO client registration too, so this starts a new device
@@ -158,16 +183,66 @@ pub struct CommonArgs {
     /// Default: false (use cached credentials when available)
     #[arg(short = ARG_SHORT_IGNORE_CACHE, long, default_value_t = false)]
     pub ignore_cache: bool,
+}
+
+/// Signing in to AWS SSO to assume a role
+#[derive(Args)]
+pub struct RoleSessionArgs {
+    #[command(flatten)]
+    pub sso: SsoSessionArgs,
 
     /// Force refresh of the STS token even if current token is valid
     /// Default: false (use existing valid token)
     #[arg(short = ARG_SHORT_REFRESH_STS_TOKEN, long, default_value_t = false)]
     pub refresh_sts_token: bool,
+}
+
+/// Signing in to AWS SSO to list accounts and roles
+#[derive(Args)]
+pub struct ListSessionArgs {
+    #[command(flatten)]
+    pub sso: SsoSessionArgs,
+
+    /// Refetch the listed accounts and roles instead of using the cached copy
+    /// Keeps the current SSO sign-in; --ignore-cache refetches them too but also
+    /// starts a new device authorization
+    /// Default: false (use the cached accounts and roles while they are fresh)
+    #[arg(long, default_value_t = false)]
+    pub refresh_list: bool,
+}
+
+/// Assuming a role in an account, by account and role or by alias
+#[derive(Args)]
+pub struct AssumeRoleArgs {
+    #[command(flatten)]
+    pub assume_input: AssumeInput,
+
+    #[command(flatten)]
+    pub session: RoleSessionArgs,
 
     /// AWS region to use for operations
     /// Default: eu-west-2
     #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
     pub region: String,
+}
+
+/// How a listing is printed
+#[derive(Args)]
+pub struct FormatArgs {
+    /// Output format type
+    /// Options: json, text (default: text)
+    #[arg(short = ARG_SHORT_OUTPUT, long, default_value_t = OutputFormat::Text)]
+    pub output: OutputFormat,
+
+    /// Remove column headers from output
+    /// Default: false (include headers)
+    #[arg(short = ARG_SHORT_NO_HEADERS, long, default_value_t = false)]
+    pub no_headers: bool,
+
+    /// Fields to exclude from output
+    /// Comma-separated list of field names
+    #[arg(short = ARG_SHORT_OMIT_FIELDS, long, value_delimiter = ',')]
+    pub omit_fields: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -191,11 +266,8 @@ pub enum Commands {
         #[arg(long, alias = "retry-interval-seconds", value_parser = parse_duration)]
         retry_interval: Option<SignedDuration>,
 
-        /// Custom directory to store the AWS SSO configuration
-        /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-        /// Default: $HOME/.aws-auth
-        #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-        config_dir: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigDirArgs,
 
         /// Recreate configuration directory if it already exists
         /// Default: false (preserve existing configuration)
@@ -281,20 +353,14 @@ pub enum Commands {
     /// Create Token retry lock is used to prevent getting an IP ban from AWS when an automated process
     /// tries to get credentials without backing off.
     Unlock {
-        /// Custom directory for AWS Auth configuration
-        /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-        /// Default: ~/.aws-auth
-        #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-        config_dir: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigDirArgs,
     },
 
     /// Logout from AWS SSO and clear cached credentials
     Logout {
-        /// Custom directory for AWS Auth configuration
-        /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-        /// Default: ~/.aws-auth
-        #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-        config_dir: Option<PathBuf>,
+        #[command(flatten)]
+        config: ConfigDirArgs,
 
         /// Custom directory for storing SSO authentication tokens
         /// Default: Value specified for config-dir
@@ -311,7 +377,7 @@ pub enum CoreCommands {
     /// Enables kubectl to authenticate via AWS IAM credentials.
     Eks {
         #[clap(flatten)]
-        common: CommonArgs,
+        assume: AssumeRoleArgs,
 
         /// Name of the EKS cluster to generate authentication for
         #[arg(short = ARG_SHORT_CLUSTER, long)]
@@ -336,7 +402,7 @@ pub enum CoreCommands {
     /// Or output credentials in the JSON format for programatic access
     Eval {
         #[clap(flatten)]
-        common: CommonArgs,
+        assume: AssumeRoleArgs,
 
         /// Output format
         #[arg(long, short=ARG_SHORT_OUTPUT, default_value_t=EvalOutputFormat::Eval)]
@@ -349,7 +415,7 @@ pub enum CoreCommands {
     /// Useful for running tools that require AWS authentication.
     Exec {
         #[clap(flatten)]
-        common: CommonArgs,
+        assume: AssumeRoleArgs,
 
         /// Command and arguments to execute with AWS credentials
         /// Must be provided after -- separator
@@ -360,39 +426,13 @@ pub enum CoreCommands {
 }
 
 impl CoreCommands {
-    pub fn get_common_args(&self) -> &CommonArgs {
+    pub fn assume_role_args(&self) -> &AssumeRoleArgs {
         match self {
-            CoreCommands::Eks { common, .. } => common,
-            CoreCommands::Eval { common, .. } => common,
-            CoreCommands::Exec { common, .. } => common,
+            CoreCommands::Eks { assume, .. } => assume,
+            CoreCommands::Eval { assume, .. } => assume,
+            CoreCommands::Exec { assume, .. } => assume,
         }
     }
-}
-
-#[derive(Args)]
-pub struct FormatCommonArgs {
-    /// Output format type
-    /// Options: json, text (default: text)
-    #[arg(short = ARG_SHORT_OUTPUT, long, default_value_t = OutputFormat::Text)]
-    pub output: OutputFormat,
-
-    /// Remove column headers from output
-    /// Default: false (include headers)
-    #[arg(short = ARG_SHORT_NO_HEADERS, long, default_value_t = false)]
-    pub no_headers: bool,
-
-    /// Fields to exclude from output
-    /// Comma-separated list of field names
-    #[arg(short = ARG_SHORT_OMIT_FIELDS, long, value_delimiter = ',')]
-    pub omit_fields: Vec<String>,
-}
-
-#[derive(Args)]
-pub struct AliasCommonArgs {
-    /// Custom directory for AWS Auth configuration
-    /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-    #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-    pub config_dir: Option<PathBuf>,
 }
 
 /// Subcommands for alias management
@@ -403,9 +443,8 @@ pub enum Alias {
     /// Maps a user-friendly name to a specific AWS account ID and IAM role
     /// for easier reference in subsequent commands.
     Set {
-        /// Common alias management arguments
         #[clap(flatten)]
-        common: AliasCommonArgs,
+        config: ConfigDirArgs,
 
         /// Name of the alias to create or update
         alias: String,
@@ -428,9 +467,8 @@ pub enum Alias {
     ///
     /// Removes a previously created alias from configuration.
     Unset {
-        /// Common alias management arguments
         #[clap(flatten)]
-        common: AliasCommonArgs,
+        config: ConfigDirArgs,
 
         /// Name of the alias to remove
         alias: String,
@@ -440,42 +478,13 @@ pub enum Alias {
     ///
     /// Shows all defined aliases with their associated account IDs and roles.
     List {
-        /// Common alias management arguments
         #[clap(flatten)]
-        common: AliasCommonArgs,
+        config: ConfigDirArgs,
 
         /// Optional formatting arguments for the output
         #[clap(flatten)]
-        formatting: FormatCommonArgs,
+        formatting: FormatArgs,
     },
-}
-
-#[derive(Args)]
-pub struct SsoCommonArgs {
-    /// Custom directory for storing SSO authentication tokens
-    /// Default: Value specified for config-dir
-    #[arg(long)]
-    pub sso_cache_dir: Option<PathBuf>,
-
-    /// Custom directory for AWS Auth configuration
-    /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-    /// Default: ~/.aws-auth
-    #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-    pub config_dir: Option<PathBuf>,
-
-    /// Force new credential retrieval instead of using cached credentials
-    /// Discards the SSO client registration too, so this starts a new device
-    /// authorization rather than only refetching role credentials
-    /// Default: false (use cached credentials when available)
-    #[arg(short = ARG_SHORT_IGNORE_CACHE, long, default_value_t = false)]
-    pub ignore_cache: bool,
-
-    /// Refetch the listed accounts and roles instead of using the cached copy
-    /// Keeps the current SSO sign-in; --ignore-cache refetches them too but also
-    /// starts a new device authorization
-    /// Default: false (use the cached accounts and roles while they are fresh)
-    #[arg(long, default_value_t = false)]
-    pub refresh_list: bool,
 }
 
 /// Subcommands for AWS SSO management
@@ -486,11 +495,11 @@ pub enum Sso {
     /// Lists all accounts accessible through AWS SSO with account IDs and names.
     ListAccounts {
         #[clap(flatten)]
-        common: SsoCommonArgs,
+        session: ListSessionArgs,
 
         /// Optional formatting arguments for the output
         #[clap(flatten)]
-        formatting: FormatCommonArgs,
+        formatting: FormatArgs,
     },
 
     /// Display available roles for a specific AWS account
@@ -498,7 +507,7 @@ pub enum Sso {
     /// Lists all IAM roles available for the specified account through AWS SSO.
     ListAccountRoles {
         #[clap(flatten)]
-        common: SsoCommonArgs,
+        session: ListSessionArgs,
 
         /// AWS Account ID to list roles for (12 digits)
         #[arg(short = ARG_SHORT_ACCOUNT, long, value_parser=validate_account_id)]
@@ -506,7 +515,7 @@ pub enum Sso {
 
         /// Optional formatting arguments for the output
         #[clap(flatten)]
-        formatting: FormatCommonArgs,
+        formatting: FormatArgs,
     },
 }
 
@@ -525,8 +534,9 @@ pub enum OutputMode {
     None,
 }
 
+/// Selecting accounts for a batch run, and how it runs
 #[derive(Args)]
-pub struct BatchCommonArgs {
+pub struct BatchArgs {
     /// AWS Account IDs to target (comma-separated list)
     /// Ignored when using aliases or regex filters
     #[arg(short = ARG_SHORT_ACCOUNT, long, value_delimiter = ',')]
@@ -555,30 +565,8 @@ pub struct BatchCommonArgs {
     #[arg(short = ARG_SHORT_PARALLEL, long, default_value_t = 1, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
     pub parallel: usize,
 
-    /// Custom directory for storing SSO authentication tokens
-    /// Default: Value specified for config-dir
-    #[arg(long)]
-    pub sso_cache_dir: Option<PathBuf>,
-
-    /// Custom directory for AWS Auth configuration
-    /// Can be set via AWS_AUTH_CONFIG_DIR environment variable
-    /// Default: ~/.aws-auth
-    #[arg(short = ARG_SHORT_CONFIG_DIR, long, env = "AWS_AUTH_CONFIG_DIR")]
-    pub config_dir: Option<PathBuf>,
-
-    /// Force new credential retrieval instead of using cached credentials
-    /// Discards the SSO client registration too, so this starts a new device
-    /// authorization rather than only refetching role credentials
-    /// Default: false (use cached credentials when available)
-    #[arg(short = ARG_SHORT_IGNORE_CACHE, long, default_value_t = false)]
-    pub ignore_cache: bool,
-
-    /// Refetch the listed accounts and roles instead of using the cached copy
-    /// Keeps the current SSO sign-in; --ignore-cache refetches them too but also
-    /// starts a new device authorization
-    /// Default: false (use the cached accounts and roles while they are fresh)
-    #[arg(long, default_value_t = false)]
-    pub refresh_list: bool,
+    #[command(flatten)]
+    pub session: ListSessionArgs,
 
     /// Show status and progress messages
     /// Default: false (Do not show operational logs)
@@ -595,7 +583,7 @@ pub enum Batch {
     /// account that matches the filtering criteria.
     Exec {
         #[clap(flatten)]
-        batch_common: BatchCommonArgs,
+        batch: BatchArgs,
 
         /// How per-account command output is written
         /// Options: group, tag, json, raw, none
@@ -638,9 +626,9 @@ pub enum Batch {
     },
 }
 impl Batch {
-    pub fn get_common_args(&self) -> &BatchCommonArgs {
+    pub fn batch_args(&self) -> &BatchArgs {
         match self {
-            Batch::Exec { batch_common, .. } => batch_common,
+            Batch::Exec { batch, .. } => batch,
         }
     }
 }
