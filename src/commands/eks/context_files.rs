@@ -72,7 +72,6 @@ impl<'a> ContextFiles<'a> {
         }
     }
 
-
     fn path(&self, file_namespace: Option<&Namespace>) -> PathBuf {
         match file_namespace {
             None => self.dir.join(DEFAULT_FILE),
