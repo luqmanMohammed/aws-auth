@@ -1,3 +1,4 @@
+use super::remove_stale_files;
 use crate::utils::private_fs;
 use aws_config::Region;
 use jiff::{SignedDuration, Timestamp};
@@ -70,49 +71,21 @@ impl CacheManager {
             })
     }
 
-    pub fn cache_credentials(&self, creds: &str) -> Result<(), std::io::Error> {
+    pub fn cache_token(&self, token: &str) -> Result<(), std::io::Error> {
         private_fs::create_dir_all(&self.cache_dir)?;
-        private_fs::write_atomic(&self.cache_path, creds.as_bytes())?;
-        self.prune_expired();
+        private_fs::write_atomic(&self.cache_path, token.as_bytes())?;
+        remove_stale_files(
+            &self.cache_dir,
+            CACHE_FILE_PREFIX,
+            PRUNE_UNTOUCHED_FOR,
+            |path| {
+                fs::read_to_string(path)
+                    .ok()
+                    .and_then(|content| serde_json::from_str::<K8sExecCredential>(&content).ok())
+                    .is_some_and(|creds| creds.status.expiration_timestamp <= Timestamp::now())
+            },
+        );
         Ok(())
-    }
-
-    /// Best effort: a token left behind by a cluster or role no longer in use would otherwise
-    /// sit in the cache directory forever. Only long untouched files are considered, which keeps
-    /// this away from any path another process is actively refreshing.
-    fn prune_expired(&self) {
-        let Ok(entries) = fs::read_dir(&self.cache_dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // Only files this type writes: skips the temp files another process may be part way
-            // through renaming into place, and anything else that shares the directory.
-            let is_token_file = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(CACHE_FILE_PREFIX));
-            if !is_token_file || path == self.cache_path || !path.is_file() {
-                continue;
-            }
-            let untouched = fs::metadata(&path)
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age > PRUNE_UNTOUCHED_FOR);
-            if !untouched {
-                continue;
-            }
-            // Still checked rather than inferred from the age, so this never depends on the
-            // longest expiry the command line allows.
-            let expired = fs::read_to_string(&path)
-                .ok()
-                .and_then(|content| serde_json::from_str::<K8sExecCredential>(&content).ok())
-                .is_some_and(|creds| creds.status.expiration_timestamp <= Timestamp::now());
-            if expired {
-                let _ = fs::remove_file(&path);
-            }
-        }
     }
 }
 
@@ -167,7 +140,7 @@ mod tests {
         let dir = TempDir::new("eks-hit");
         let manager = manager(dir.path());
         manager
-            .cache_credentials(&token_json("2030-01-01T00:00:00Z"))
+            .cache_token(&token_json("2030-01-01T00:00:00Z"))
             .expect("write should succeed");
 
         assert!(manager.resolve_cache_hit().is_some());
@@ -178,7 +151,7 @@ mod tests {
         let dir = TempDir::new("eks-expired");
         let manager = manager(dir.path());
         manager
-            .cache_credentials(&token_json("2020-01-01T00:00:00Z"))
+            .cache_token(&token_json("2020-01-01T00:00:00Z"))
             .expect("write should succeed");
 
         assert!(manager.resolve_cache_hit().is_none());
@@ -190,7 +163,7 @@ mod tests {
         let manager = manager(dir.path());
         let soon = (Timestamp::now() + SignedDuration::from_secs(10)).to_string();
         manager
-            .cache_credentials(&token_json(&soon))
+            .cache_token(&token_json(&soon))
             .expect("write should succeed");
 
         assert!(
@@ -275,7 +248,7 @@ mod tests {
         set_age_days(&foreign, 30);
 
         manager
-            .cache_credentials(&token_json("2030-01-01T00:00:00Z"))
+            .cache_token(&token_json("2030-01-01T00:00:00Z"))
             .expect("write should succeed");
 
         assert!(!expired_old.exists(), "expired and untouched: pruned");
@@ -293,6 +266,33 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn pruning_leaves_files_it_did_not_write() {
+        let dir = TempDir::new("eks-prune-shared");
+        let manager = manager(dir.path());
+        let nested_dir = dir.join("nested");
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        let nested = nested_dir.join("eks-5-nested-eu-west-2-e");
+        let other = dir.join("other.json");
+        for path in [&nested, &other] {
+            std::fs::write(path, token_json("2020-01-01T00:00:00Z")).unwrap();
+            set_age_days(path, 30);
+        }
+        set_age_days(&nested_dir, 30);
+
+        manager
+            .cache_token(&token_json("2030-01-01T00:00:00Z"))
+            .expect("write should succeed");
+
+        assert!(
+            nested.exists(),
+            "pruning never descends into a subdirectory"
+        );
+        assert!(other.exists(), "only eks- files are pruned");
+        assert!(nested_dir.is_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn pruning_ignores_in_flight_temporary_files() {
         let dir = TempDir::new("eks-prune-temp");
         let manager = manager(dir.path());
@@ -302,7 +302,7 @@ mod tests {
         set_age_days(&temp, 30);
 
         manager
-            .cache_credentials(&token_json("2030-01-01T00:00:00Z"))
+            .cache_token(&token_json("2030-01-01T00:00:00Z"))
             .expect("write should succeed");
 
         assert!(

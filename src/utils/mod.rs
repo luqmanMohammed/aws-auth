@@ -3,6 +3,7 @@ pub mod expiring;
 pub mod formatters;
 pub mod lockout;
 pub mod private_fs;
+pub mod process;
 pub mod stdmux;
 #[cfg(test)]
 pub mod test_support;
@@ -10,7 +11,7 @@ pub mod worker;
 
 use crate::alias_providers::ProvideAliases;
 use crate::aws_sso::ConfigError;
-use crate::cmd::{AssumeInput, CommonArgs};
+use crate::cmd::AssumeInput;
 use crate::common::AssumeIdentifier;
 use std::path::{Path, PathBuf};
 
@@ -48,9 +49,9 @@ impl<PE: std::error::Error> std::error::Error for AssumeIdResolverError<'_, PE> 
 
 pub fn resolve_assume_identifier<'c, 'p: 'c, A: ProvideAliases>(
     provider: &'p mut A,
-    common: &'c CommonArgs,
+    assume_input: &'c AssumeInput,
 ) -> Result<AssumeIdentifier<'c>, AssumeIdResolverError<'c, A::Error>> {
-    match &common.assume_input {
+    match assume_input {
         AssumeInput {
             account: Some(a),
             role: Some(r),

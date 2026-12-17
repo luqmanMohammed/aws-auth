@@ -1,6 +1,7 @@
-use super::api::{APP_NAME, AwsApi};
 use super::cache::CacheRefMut;
 use super::directory::{DirectoryCache, ListingCache};
+use crate::aws::APP_NAME;
+use crate::aws::sso::SsoApi;
 use crate::aws_sso::cache::ManageCache;
 use crate::aws_sso::types::ClientInformation;
 use crate::utils::lockout::Lockout;
@@ -140,7 +141,7 @@ where
 impl<'a, C, A> AuthManager<'a, C, A>
 where
     C: ManageCache,
-    A: AwsApi,
+    A: SsoApi,
 {
     /// TODO: Refactor into a input type
     #[allow(clippy::too_many_arguments)]
@@ -378,6 +379,10 @@ where
             },
             ignore_cache,
         )
+    }
+
+    pub fn ensure_signed_in(&mut self, ignore_cache: bool) -> Result<(), C::Error> {
+        self.prepare_sso_and_resolve(|_| Ok(()), ignore_cache)
     }
 
     pub fn load_cache(&mut self, ignore_cache: bool) -> Result<(), C::Error> {

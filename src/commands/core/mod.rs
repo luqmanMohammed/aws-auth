@@ -1,9 +1,7 @@
-mod eks;
 mod eval;
 mod exec;
 
 use aws_config::Region;
-use eks::ExecEksInputs;
 use eval::ExecEvalInputs;
 use exec::ExecExecInputs;
 
@@ -11,7 +9,7 @@ use crate::{
     alias_providers,
     aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached},
     cmd::CoreCommands,
-    utils::{resolve_assume_identifier, resolve_config_dir},
+    utils::{process, resolve_assume_identifier, resolve_config_dir},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -23,9 +21,7 @@ pub enum Error {
     #[error("Error resolving SSO credentials: {0}")]
     AwsSso(Box<AwsSsoManagerError>),
     #[error("Error executing command: {0}")]
-    CmdExec(#[from] exec::Error),
-    #[error("Error executing EKS command: {0}")]
-    CmdEks(#[from] eks::Error),
+    CmdExec(#[from] process::Error),
 }
 
 impl From<AwsSsoManagerError> for Error {
@@ -35,58 +31,36 @@ impl From<AwsSsoManagerError> for Error {
 }
 
 pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
-    let common_args = command.get_common_args();
-    let config_dir = resolve_config_dir(common_args.config_dir.as_deref())?;
-    let mut sso_manager = build_sso_mgr_cached(&config_dir, common_args.sso_cache_dir.as_deref())?;
+    let assume_args = command.assume_role_args();
+    let session = &assume_args.session;
+    let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
+    let mut sso_manager = build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
     let mut alias_provider = alias_providers::build_alias_provider(&config_dir);
-    let assume_identity = resolve_assume_identifier(&mut alias_provider, common_args)
+    let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.assume_input)
         .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
 
-    let mut credential_resolver = || {
-        sso_manager.assume_role(
-            assume_identity.account,
-            assume_identity.role,
-            common_args.refresh_sts_token,
-            common_args.ignore_cache,
-        )
-    };
+    let credentials = sso_manager.assume_role(
+        assume_identity.account,
+        assume_identity.role,
+        session.refresh_sts_token,
+        session.sso.ignore_cache,
+    )?;
 
     match command {
-        CoreCommands::Eks {
-            cluster,
-            eks_cache_dir,
-            eks_expiry,
-            ..
-        } => {
-            eks::exec_eks(
-                credential_resolver,
-                ExecEksInputs {
-                    account: assume_identity.account,
-                    role: assume_identity.role,
-                    cluster,
-                    region: Region::new(common_args.region.clone()),
-                    eks_cache_dir: eks_cache_dir.as_deref(),
-                    config_dir: &config_dir,
-                    expiry: *eks_expiry,
-                },
-            )?;
-        }
         CoreCommands::Eval { output, .. } => {
-            let credentials = credential_resolver()?;
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: Region::new(common_args.region.clone()),
+                    region: Region::new(assume_args.region.clone()),
                     output,
                 },
             );
         }
         CoreCommands::Exec { arguments, .. } => {
-            let credentials = credential_resolver()?;
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: Region::new(common_args.region.clone()),
+                    region: Region::new(assume_args.region.clone()),
                     arguments: arguments.clone(),
                 },
             )?;

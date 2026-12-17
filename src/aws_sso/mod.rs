@@ -1,4 +1,3 @@
-mod api;
 mod auth;
 pub mod cache;
 pub mod config;
@@ -8,8 +7,8 @@ mod types;
 use std::num::NonZeroU64;
 use std::path::Path;
 
+use crate::aws::sso::LazySsoSdkAdapter;
 use crate::utils::lockout::Lockout;
-use api::LazySdkAdapter;
 use auth::AuthManager;
 use aws_config::Region;
 use cache::CacheRefMut;
@@ -20,7 +19,7 @@ pub use directory::ListingCache;
 pub type CacheManager = cache::CacheStore;
 pub type CacheManagerError = cache::Error;
 pub type ConfigError = config::Error;
-pub type AwsSsoManager<'a> = AuthManager<'a, CacheManager, LazySdkAdapter>;
+pub type AwsSsoManager<'a> = AuthManager<'a, CacheManager, LazySsoSdkAdapter>;
 pub type AwsSsoManagerError = auth::Error<CacheManagerError>;
 
 pub const CREATE_TOKEN_LOCK_NAME: &str = "aws-sso-create-token-lock";
@@ -46,7 +45,7 @@ fn build_aws_sso_manager<'a>(
     });
 
     let manager = AwsSsoManager::new(
-        LazySdkAdapter::new(Region::new(config.sso_region().to_string())),
+        LazySsoSdkAdapter::new(Region::new(config.sso_region().to_string())),
         cache_manager,
         config.start_url(),
         config.retry_interval(),

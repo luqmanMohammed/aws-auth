@@ -22,13 +22,13 @@ pub enum Error {
 pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
     match subcommand {
         Alias::Set {
-            common,
+            config,
             alias,
             account,
             role,
             overwrite,
         } => {
-            let config_dir = utils::resolve_config_dir(common.config_dir.as_deref())?;
+            let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let mut alias_provider = build_alias_provider_and_load(&config_dir)?;
             if alias_provider.get_alias(&alias)?.is_some() && !overwrite {
                 return Err(Error::AliasAlreadyExists(alias));
@@ -37,13 +37,13 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
                 .set_alias(&alias, &account, &role)
                 .map_err(Error::AliasProvider)?;
         }
-        Alias::Unset { common, alias } => {
-            let config_dir = utils::resolve_config_dir(common.config_dir.as_deref())?;
+        Alias::Unset { config, alias } => {
+            let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let mut alias_provider = build_alias_provider_and_load(&config_dir)?;
             alias_provider.unset_alias(&alias)?;
         }
-        Alias::List { common, formatting } => {
-            let config_dir = utils::resolve_config_dir(common.config_dir.as_deref())?;
+        Alias::List { config, formatting } => {
+            let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let alias_provider = build_alias_provider_and_load(&config_dir)?;
             let aliases: Vec<[&str; 3]> = alias_provider.list_aliases()?;
             let omit_fields: Vec<&str> =

@@ -1,6 +1,7 @@
 #![warn(unused_extern_crates)]
 
 mod alias_providers;
+mod aws;
 mod aws_sso;
 mod cmd;
 mod commands;
@@ -13,6 +14,7 @@ use commands::{
     alias::exec_alias,
     batch::exec_batch,
     core::exec_core_commands,
+    eks::exec_eks,
     init::{self, ExecInitInputs},
     logout::exec_logout,
     sso::exec_sso,
@@ -43,7 +45,7 @@ fn run() -> Result<(), String> {
             sso_start_url,
             sso_region,
             retry_interval,
-            config_dir,
+            config,
             recreate,
             create_token_retry_threshold,
             create_token_lock_decay,
@@ -53,7 +55,7 @@ fn run() -> Result<(), String> {
             cache_backend,
         } => {
             init::exec_init(ExecInitInputs {
-                config_dir,
+                config_dir: config.config_dir,
                 recreate,
                 sso_start_url,
                 sso_region,
@@ -68,16 +70,14 @@ fn run() -> Result<(), String> {
             .map_err(error_to_string)?;
         }
         Commands::Core(command) => exec_core_commands(&command).map_err(error_to_string)?,
+        Commands::Eks { subcommand } => exec_eks(subcommand).map_err(error_to_string)?,
         Commands::Alias { subcommand } => exec_alias(subcommand).map_err(error_to_string)?,
         Commands::Sso { subcommand } => exec_sso(subcommand).map_err(error_to_string)?,
         Commands::Batch { subcommand } => exec_batch(subcommand).map_err(error_to_string)?,
-        Commands::Unlock { config_dir } => {
-            exec_unlock(config_dir.as_deref()).map_err(error_to_string)?
+        Commands::Unlock { config } => exec_unlock(config.config_dir()).map_err(error_to_string)?,
+        Commands::Logout { config, cache_dir } => {
+            exec_logout(config.config_dir(), cache_dir.as_deref()).map_err(error_to_string)?
         }
-        Commands::Logout {
-            config_dir,
-            cache_dir,
-        } => exec_logout(config_dir.as_deref(), cache_dir.as_deref()).map_err(error_to_string)?,
     }
     Ok(())
 }
