@@ -1,7 +1,7 @@
 // Tests were written by AI (Claude Opus 5, Claude Opus 5.5), not reviewed by Author
 
 use super::*;
-use crate::aws_sso::api::ApiResult;
+use crate::aws::ApiResult;
 use crate::aws_sso::cache::Cache;
 use crate::aws_sso::directory::{DirectoryCache, ListingCache};
 use crate::utils::lockout::Lockout;
@@ -55,7 +55,7 @@ impl FakeAws {
     }
 }
 
-impl AwsApi for FakeAws {
+impl SsoApi for FakeAws {
     fn register_client(
         &self,
         _: RegisterClientInput,

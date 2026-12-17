@@ -1,4 +1,5 @@
-use aws_config::{AppName, BehaviorVersion, Region, SdkConfig};
+use super::{ApiResult, app_name, runtime};
+use aws_config::{BehaviorVersion, Region, SdkConfig};
 use aws_sdk_sso::Client as SsoClient;
 use aws_sdk_sso::operation::get_role_credentials::{
     GetRoleCredentialsError, GetRoleCredentialsInput, GetRoleCredentialsOutput,
@@ -20,16 +21,9 @@ use aws_sdk_ssooidc::operation::register_client::{
 use aws_sdk_ssooidc::operation::start_device_authorization::{
     StartDeviceAuthorizationError, StartDeviceAuthorizationInput, StartDeviceAuthorizationOutput,
 };
-use aws_smithy_runtime_api::client::result::SdkError;
-use aws_smithy_runtime_api::http::Response;
 use std::cell::OnceCell;
-use tokio::runtime::Runtime;
 
-pub const APP_NAME: &str = "aws-auth";
-
-pub type ApiResult<O, E> = Result<O, Box<SdkError<E, Response>>>;
-
-pub trait AwsApi {
+pub trait SsoApi {
     fn register_client(
         &self,
         input: RegisterClientInput,
@@ -57,38 +51,31 @@ pub trait AwsApi {
     fn logout(&self, input: LogoutInput) -> ApiResult<LogoutOutput, LogoutError>;
 }
 
-pub struct SdkAdapter {
-    runtime: Runtime,
+pub struct SsoSdkAdapter {
     oidc: OidcClient,
     sso: SsoClient,
 }
 
-impl SdkAdapter {
+impl SsoSdkAdapter {
     pub fn new(region: Region) -> Self {
-        // The worker keeps hyper's pooled connections alive while the caller blocks on a request.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("Tokio runtime should build, it fails only when the OS refuses a thread or file descriptor");
-        let _guard = runtime.enter();
+        let _guard = runtime().enter();
         let sdk_config = SdkConfig::builder()
-            .app_name(AppName::new(APP_NAME).expect("Const app name should be valid"))
+            .app_name(app_name())
             .behavior_version(BehaviorVersion::latest())
             .region(region)
             .build();
         let oidc = OidcClient::new(&sdk_config);
         let sso = SsoClient::new(&sdk_config);
-        Self { runtime, oidc, sso }
+        Self { oidc, sso }
     }
 }
 
-impl AwsApi for SdkAdapter {
+impl SsoApi for SsoSdkAdapter {
     fn register_client(
         &self,
         input: RegisterClientInput,
     ) -> ApiResult<RegisterClientOutput, RegisterClientError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.oidc
                     .register_client()
@@ -108,7 +95,7 @@ impl AwsApi for SdkAdapter {
         &self,
         input: StartDeviceAuthorizationInput,
     ) -> ApiResult<StartDeviceAuthorizationOutput, StartDeviceAuthorizationError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.oidc
                     .start_device_authorization()
@@ -124,7 +111,7 @@ impl AwsApi for SdkAdapter {
         &self,
         input: CreateTokenInput,
     ) -> ApiResult<CreateTokenOutput, CreateTokenError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.oidc
                     .create_token()
@@ -146,7 +133,7 @@ impl AwsApi for SdkAdapter {
         &self,
         input: ListAccountsInput,
     ) -> ApiResult<Vec<ListAccountsOutput>, ListAccountsError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.sso
                     .list_accounts()
@@ -164,7 +151,7 @@ impl AwsApi for SdkAdapter {
         &self,
         input: ListAccountRolesInput,
     ) -> ApiResult<Vec<ListAccountRolesOutput>, ListAccountRolesError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.sso
                     .list_account_roles()
@@ -183,7 +170,7 @@ impl AwsApi for SdkAdapter {
         &self,
         input: GetRoleCredentialsInput,
     ) -> ApiResult<GetRoleCredentialsOutput, GetRoleCredentialsError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.sso
                     .get_role_credentials()
@@ -196,7 +183,7 @@ impl AwsApi for SdkAdapter {
     }
 
     fn logout(&self, input: LogoutInput) -> ApiResult<LogoutOutput, LogoutError> {
-        self.runtime
+        runtime()
             .block_on(
                 self.sso
                     .logout()
@@ -207,12 +194,12 @@ impl AwsApi for SdkAdapter {
     }
 }
 
-pub struct LazySdkAdapter {
+pub struct LazySsoSdkAdapter {
     region: Region,
-    inner: OnceCell<SdkAdapter>,
+    inner: OnceCell<SsoSdkAdapter>,
 }
 
-impl LazySdkAdapter {
+impl LazySsoSdkAdapter {
     pub fn new(region: Region) -> Self {
         Self {
             region,
@@ -220,13 +207,13 @@ impl LazySdkAdapter {
         }
     }
 
-    fn inner(&self) -> &SdkAdapter {
+    fn inner(&self) -> &SsoSdkAdapter {
         self.inner
-            .get_or_init(|| SdkAdapter::new(self.region.clone()))
+            .get_or_init(|| SsoSdkAdapter::new(self.region.clone()))
     }
 }
 
-impl AwsApi for LazySdkAdapter {
+impl SsoApi for LazySsoSdkAdapter {
     fn register_client(
         &self,
         input: RegisterClientInput,
