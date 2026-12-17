@@ -33,6 +33,10 @@ fn make_writable(_: &Path) -> io::Result<()> {
 /// Windows refuses to replace or delete a read-only file, so aws-auth lifts the flag for its own
 /// writes and puts it back after.
 #[cfg(not(unix))]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "not unix: clears the read-only attribute, there are no mode bits to open up"
+)]
 fn make_writable(path: &Path) -> io::Result<()> {
     let mut permissions = match fs::metadata(path) {
         Ok(metadata) => metadata.permissions(),
