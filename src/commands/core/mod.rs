@@ -11,7 +11,7 @@ use crate::{
     alias_providers,
     aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached},
     cmd::CoreCommands,
-    utils::{resolve_assume_identifier, resolve_config_dir},
+    utils::{process, resolve_assume_identifier, resolve_config_dir},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -23,7 +23,7 @@ pub enum Error {
     #[error("Error resolving SSO credentials: {0}")]
     AwsSso(Box<AwsSsoManagerError>),
     #[error("Error executing command: {0}")]
-    CmdExec(#[from] exec::Error),
+    CmdExec(#[from] process::Error),
     #[error("Error executing EKS command: {0}")]
     CmdEks(#[from] eks::Error),
 }
