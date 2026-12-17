@@ -1,3 +1,4 @@
+pub mod eks;
 pub mod sso;
 
 use aws_config::AppName;

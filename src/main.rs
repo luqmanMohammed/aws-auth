@@ -14,6 +14,7 @@ use commands::{
     alias::exec_alias,
     batch::exec_batch,
     core::exec_core_commands,
+    eks::exec_eks,
     init::{self, ExecInitInputs},
     logout::exec_logout,
     sso::exec_sso,
@@ -69,6 +70,7 @@ fn run() -> Result<(), String> {
             .map_err(error_to_string)?;
         }
         Commands::Core(command) => exec_core_commands(&command).map_err(error_to_string)?,
+        Commands::Eks { subcommand } => exec_eks(subcommand).map_err(error_to_string)?,
         Commands::Alias { subcommand } => exec_alias(subcommand).map_err(error_to_string)?,
         Commands::Sso { subcommand } => exec_sso(subcommand).map_err(error_to_string)?,
         Commands::Batch { subcommand } => exec_batch(subcommand).map_err(error_to_string)?,

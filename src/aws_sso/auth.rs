@@ -381,6 +381,10 @@ where
         )
     }
 
+    pub fn ensure_signed_in(&mut self, ignore_cache: bool) -> Result<(), C::Error> {
+        self.prepare_sso_and_resolve(|_| Ok(()), ignore_cache)
+    }
+
     pub fn load_cache(&mut self, ignore_cache: bool) -> Result<(), C::Error> {
         self.cache_manager.load_cache().map_err(Error::Cache)?;
         if !self.cache_manager.is_valid(&self.start_url) || ignore_cache {

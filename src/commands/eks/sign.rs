@@ -45,7 +45,7 @@ pub struct K8sExecCredentials {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-pub fn generate_eks_credentials(
+pub fn generate_eks_token(
     credentials: &Credentials,
     region: &Region,
     cluster_name: &str,

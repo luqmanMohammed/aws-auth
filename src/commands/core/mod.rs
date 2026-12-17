@@ -1,9 +1,7 @@
-mod eks;
 mod eval;
 mod exec;
 
 use aws_config::Region;
-use eks::ExecEksInputs;
 use eval::ExecEvalInputs;
 use exec::ExecExecInputs;
 
@@ -24,8 +22,6 @@ pub enum Error {
     AwsSso(Box<AwsSsoManagerError>),
     #[error("Error executing command: {0}")]
     CmdExec(#[from] process::Error),
-    #[error("Error executing EKS command: {0}")]
-    CmdEks(#[from] eks::Error),
 }
 
 impl From<AwsSsoManagerError> for Error {
@@ -43,37 +39,15 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
     let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.assume_input)
         .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
 
-    let mut credential_resolver = || {
-        sso_manager.assume_role(
-            assume_identity.account,
-            assume_identity.role,
-            session.refresh_sts_token,
-            session.sso.ignore_cache,
-        )
-    };
+    let credentials = sso_manager.assume_role(
+        assume_identity.account,
+        assume_identity.role,
+        session.refresh_sts_token,
+        session.sso.ignore_cache,
+    )?;
 
     match command {
-        CoreCommands::Eks {
-            cluster,
-            eks_cache_dir,
-            eks_expiry,
-            ..
-        } => {
-            eks::exec_eks(
-                credential_resolver,
-                ExecEksInputs {
-                    account: assume_identity.account,
-                    role: assume_identity.role,
-                    cluster,
-                    region: Region::new(assume_args.region.clone()),
-                    eks_cache_dir: eks_cache_dir.as_deref(),
-                    config_dir: &config_dir,
-                    expiry: *eks_expiry,
-                },
-            )?;
-        }
         CoreCommands::Eval { output, .. } => {
-            let credentials = credential_resolver()?;
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
@@ -83,7 +57,6 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             );
         }
         CoreCommands::Exec { arguments, .. } => {
-            let credentials = credential_resolver()?;
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {

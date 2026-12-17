@@ -304,6 +304,46 @@ fn a_first_login_registers_authorizes_and_polls_through_pending() {
 }
 
 #[test]
+fn signing_in_alone_authorizes_and_caches_without_assuming_a_role() {
+    let api = FakeAws::default();
+    api.register_client.borrow_mut().push_back(registered());
+    api.start_device_authorization
+        .borrow_mut()
+        .push_back(device_authorization(600));
+    api.create_token.borrow_mut().push_back(token("fresh"));
+    let mut manager = manager(MemCache::default(), api, None);
+
+    manager
+        .ensure_signed_in(false)
+        .expect("login should succeed");
+
+    assert_eq!(
+        manager.api.calls(),
+        [
+            "register_client",
+            "start_device_authorization",
+            "create_token"
+        ]
+    );
+    assert_eq!(manager.cache_manager.get_access_token(), Some("fresh"));
+}
+
+#[test]
+fn signing_in_with_a_cached_access_token_calls_nothing() {
+    let mut manager = manager(
+        cached(Some("cached"), Some("cached-refresh")),
+        FakeAws::default(),
+        None,
+    );
+
+    manager
+        .ensure_signed_in(false)
+        .expect("cached token should be enough");
+
+    assert!(manager.api.calls().is_empty());
+}
+
+#[test]
 fn a_cached_access_token_is_used_without_touching_oidc() {
     let api = FakeAws::default();
     api.get_role_credentials

@@ -50,7 +50,7 @@ aws-auth exec -A prod -- aws s3 ls
 | `init` | Write or update `config.json` |
 | `eval` | Print `export AWS_…` lines (or JSON) for shell evaluation |
 | `exec` | Run a command with credentials in its environment |
-| `eks` | Print a Kubernetes `ExecCredential` for an EKS cluster |
+| `eks` | `token` / `kubeconfig` / `exec` / `context` for EKS clusters |
 | `alias` | `set` / `unset` / `list` short names for an account and role |
 | `sso` | `list-accounts` / `list-account-roles` available to you |
 | `batch exec` | Run a command across many accounts, optionally in parallel |
@@ -73,7 +73,7 @@ A short flag means the same long flag in every command, so `-o` is always `--out
 never `--output-dir`. Where two names want the same letter the second takes the uppercase
 form — `-a`/`-A` account/alias, `-r`/`-R` role/region, `-c`/`-C` cluster/config-dir,
 `-o`/`-O` output/omit-fields, `-f`/`-F` filter/fail-fast, `-d`/`-D` debug/output-dir,
-`-p`/`-P` parallel/allow-partial. The
+`-p`/`-P` parallel/allow-partial. `-x` is `--context`, as both cases of `c` are taken. The
 list forms `batch` takes share the letter of their singular, so `-a` is `--account-ids`
 there. `init` configures a machine once and is long-only apart from `-C`.
 
@@ -99,8 +99,28 @@ by a signal is reported as `128 + signal`, the same as a shell does.
 
 ### eks
 
-Prints a `client.authentication.k8s.io/v1beta1` `ExecCredential`, so it can be used
-directly as a kubeconfig credential plugin:
+`token`, `kubeconfig` and `exec` pick a cluster either with `-a <account-id> -r <role>`
+or `-A <alias>` plus `-c <cluster>` (and `-R <region>`), or with a saved context, `-x <name>`.
+
+```sh
+# save a context: looks the cluster up once and keeps its endpoint and CA
+aws-auth eks context set np -A np-admin -c np-london -R eu-west-2 -n apps
+aws-auth eks context list                 # -s to pick one and print its name, -s --path its kubeconfig
+aws-auth eks context path np              # the context's kubeconfig, -n for another namespace
+aws-auth eks context refresh              # fetch endpoints and CAs again (all, or by name)
+aws-auth eks context unset np             # also removes its kubeconfigs
+
+export KUBECONFIG="$(aws-auth eks context path np)"
+export KUBECONFIG="$(aws-auth eks context list -s --path)"   # pick one interactively
+aws-auth eks kubeconfig -x np > np.json   # print a kubeconfig, -n to override the namespace
+aws-auth eks exec -x np -- kubectl get pods
+aws-auth eks kubeconfig -A np-admin -c np-london   # no context: describes the cluster now
+```
+
+`eks token` prints a `client.authentication.k8s.io/v1beta1` `ExecCredential`, so it
+can be used directly as a kubeconfig credential plugin. Before 0.7, `aws-auth eks` printed it
+without a subcommand; that form is gone, so kubeconfigs calling `aws-auth eks -A …` need
+`token` added to their args:
 
 ```yaml
 users:
@@ -109,11 +129,34 @@ users:
       exec:
         apiVersion: client.authentication.k8s.io/v1beta1
         command: aws-auth
-        args: ["eks", "-A", "prod", "-c", "my-cluster", "-R", "eu-west-2"]
+        args: ["eks", "token", "-A", "prod", "-c", "my-cluster", "-R", "eu-west-2"]
 ```
 
-Tokens are cached per account, role, region and cluster under `<config-dir>/eks`, and
-entries left untouched for seven days are cleaned up. `--eks-expiry` tunes the
+`eks kubeconfig` writes exactly that, with the account, role, region and cluster spelled
+out, so the file holds no secret and keeps working after its context is unset. It is JSON,
+which kubectl reads like YAML. Without `-x` it calls `DescribeCluster` with the role, which
+needs `eks:DescribeCluster`.
+
+Each context keeps its kubeconfig under `<config-dir>/eks/contexts/<name>/`: `kubeconfig.json`
+with the saved namespace, and `kubeconfig-<namespace>.json` for any other namespace asked for.
+`context set` and `refresh` rewrite them, `context unset` deletes them. They are read-only,
+because every shell on the context shares them, so `kubectl config set-context` fails rather
+than changing another shell's target; pass `-n` to `context path` instead. For the same reason they sign in through the config directory the context lives in
+and the `--sso-cache-dir` given to `context set`; change it with `context set -w`. They run
+the `aws-auth` binary that set the context, or last refreshed it, by its absolute path.
+Context names may use lowercase letters, digits, `.`, `_` and `-`, and not start with `.`; a
+name typed in capitals is folded to lowercase.
+
+`eks exec` signs in first, so any device authorization happens before the command starts,
+then runs it with `KUBECONFIG` set to the context's kubeconfig. Without a context it writes a
+kubeconfig for the run under `<config-dir>/eks/exec` and removes it when the command exits; one
+left behind by a killed run is removed by a later `exec` after seven days.
+It exits with the command's status, like `exec`.
+
+Tokens are cached per account, role, region and cluster under `<config-dir>/eks/tokens`
+(`--eks-cache-dir` to change it), and entries left untouched for seven days are cleaned up.
+Before 0.7 they sat directly in `eks/`; those are no longer read, so remove them with
+`rm <config-dir>/eks/eks-*`. `--eks-expiry` tunes the
 token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS accepts; default 14m20s).
 
 ### batch exec
@@ -209,10 +252,11 @@ aws-auth init --update --retry-interval 10s --create-token-lock-decay 3h --no-br
 aws-auth init --update --cache-backend keyring
 ```
 
-Alongside it live `aliases.json` (your aliases), `cache.json` (the SSO session and
+Alongside it live `aliases.json` (your aliases), `eks-contexts.json` (your EKS contexts), `cache.json` (the SSO session and
 cached role credentials, or `cache.sealed` with the keyring backend),
 `sso-directory.json` (listed accounts and roles, cleared by `aws-auth logout`),
-`aws-sso-create-token-lock.json`, and `eks/`.
+`aws-sso-create-token-lock.json`, and `eks/` (`tokens/` for the token cache, `contexts/` for context kubeconfigs, `exec/` for
+the kubeconfig of a running `eks exec`).
 
 ## Keyring-protected cache
 

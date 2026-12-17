@@ -1,4 +1,5 @@
 use crate::aws_sso::config::CacheBackend;
+use crate::commands::eks::{ContextName, Namespace};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use jiff::SignedDuration;
 use std::path::{Path, PathBuf};
@@ -18,8 +19,8 @@ pub struct Cli {
 // so no argument may carry an inline `short`, a derived `short`, or a `short_alias`. The letter
 // is mnemonic for the noun in the long name, and where two nouns want the same letter the
 // second takes the uppercase form: account/alias, role/region, cluster/config-dir,
-// output/omit-fields, filter/fail-fast, debug/output-dir, parallel/allow-partial. `h` and `V`
-// belong to clap. A letter
+// output/omit-fields, filter/fail-fast, debug/output-dir, parallel/allow-partial. Context takes
+// `x`, as cluster and config-dir hold both cases of `c`. `h` and `V` belong to clap. A letter
 // covers a concept, so the list forms the batch commands take share the letter of their
 // singular (--account-ids with --account, and so on).
 //
@@ -44,6 +45,9 @@ const ARG_SHORT_DEBUG: char = 'd';
 const ARG_SHORT_OUTPUT_DIR: char = 'D';
 const ARG_SHORT_OVERWRITE: char = 'w';
 const ARG_SHORT_OUTPUT_MODE: char = 'm';
+const ARG_SHORT_CONTEXT: char = 'x';
+const ARG_SHORT_NAMESPACE: char = 'n';
+const ARG_SHORT_SELECT: char = 's';
 
 /// Defines output format options for command results
 #[derive(clap::ValueEnum, Clone, Debug)]
@@ -114,6 +118,11 @@ fn parse_eks_expiry(s: &str) -> Result<SignedDuration, String> {
     } else {
         Err("must be between 1s and 15m, the longest EKS accepts".to_string())
     }
+}
+
+/// Folded to lowercase, so a context typed in any case finds the one saved.
+fn parse_context_name(s: &str) -> Result<ContextName, String> {
+    s.to_ascii_lowercase().parse()
 }
 
 #[derive(Args, Clone)]
@@ -322,6 +331,12 @@ pub enum Commands {
     #[clap(flatten)]
     Core(CoreCommands),
 
+    /// Access AWS EKS clusters
+    Eks {
+        #[clap(subcommand)]
+        subcommand: Eks,
+    },
+
     /// Manage AWS account aliases
     ///
     /// Create, update, remove, or list aliases that map to account ID and role combinations
@@ -371,30 +386,6 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum CoreCommands {
-    /// Generate Kubernetes authentication configuration for AWS EKS
-    ///
-    /// Outputs kubectl authentication objects for use with EKS clusters.
-    /// Enables kubectl to authenticate via AWS IAM credentials.
-    Eks {
-        #[clap(flatten)]
-        assume: AssumeRoleArgs,
-
-        /// Name of the EKS cluster to generate authentication for
-        #[arg(short = ARG_SHORT_CLUSTER, long)]
-        cluster: String,
-
-        /// Custom directory for storing EKS authentication tokens
-        /// Default: <Value specified for config-dir>/eks
-        #[arg(long)]
-        eks_cache_dir: Option<PathBuf>,
-
-        /// Token expiration time, such as 5m or 10m (1s to 15m, the longest EKS accepts)
-        /// Plain numbers are seconds.
-        /// Default: 14m20s
-        #[arg(long, alias = "eks-expiry-seconds", value_parser = parse_eks_expiry)]
-        eks_expiry: Option<SignedDuration>,
-    },
-
     /// Output AWS environment variables for credential access
     ///
     /// Prints environment variables (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, etc.)
@@ -428,9 +419,229 @@ pub enum CoreCommands {
 impl CoreCommands {
     pub fn assume_role_args(&self) -> &AssumeRoleArgs {
         match self {
-            CoreCommands::Eks { assume, .. } => assume,
             CoreCommands::Eval { assume, .. } => assume,
             CoreCommands::Exec { assume, .. } => assume,
+        }
+    }
+}
+
+/// Selects an EKS cluster by account, role, cluster and region, or by a saved context
+#[derive(Args)]
+pub struct EksTargetArgs {
+    #[command(flatten)]
+    pub assume_input: AssumeInput,
+
+    /// Saved EKS context to use instead of account, role, cluster, region and SSO cache dir
+    /// Manage contexts with aws-auth eks context
+    #[arg(
+        short = ARG_SHORT_CONTEXT,
+        long,
+        group = "AssumeInput",
+        conflicts_with_all = ["account", "role", "alias", "cluster", "region", "sso_cache_dir"],
+        value_parser = parse_context_name
+    )]
+    pub context: Option<ContextName>,
+
+    /// Name of the EKS cluster
+    #[arg(short = ARG_SHORT_CLUSTER, long, required_unless_present = "context")]
+    pub cluster: Option<String>,
+
+    /// AWS region of the EKS cluster
+    /// Default: eu-west-2
+    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    pub region: String,
+
+    #[command(flatten)]
+    pub session: RoleSessionArgs,
+}
+
+/// Printing an EKS token, and where it is cached
+#[derive(Args)]
+pub struct EksTokenArgs {
+    #[command(flatten)]
+    pub target: EksTargetArgs,
+
+    /// Directory for caching EKS authentication tokens
+    /// Default: <Value specified for config-dir>/eks/tokens
+    #[arg(long)]
+    pub eks_cache_dir: Option<PathBuf>,
+
+    /// Token expiration time, such as 5m or 10m (1s to 15m, the longest EKS accepts)
+    /// Plain numbers are seconds.
+    /// Default: 14m20s
+    #[arg(long, alias = "eks-expiry-seconds", value_parser = parse_eks_expiry)]
+    pub eks_expiry: Option<SignedDuration>,
+}
+
+/// Subcommands for EKS cluster access
+#[derive(Subcommand)]
+pub enum Eks {
+    /// Print a Kubernetes ExecCredential holding an EKS token
+    ///
+    /// Used as the exec credential plugin of a kubeconfig, so kubectl authenticates
+    /// via AWS IAM credentials.
+    Token {
+        #[clap(flatten)]
+        token: EksTokenArgs,
+    },
+
+    /// Print a kubeconfig for an EKS cluster
+    ///
+    /// The kubeconfig authenticates through aws-auth eks token, so it holds no secret.
+    Kubeconfig {
+        #[clap(flatten)]
+        target: EksTargetArgs,
+
+        /// Default namespace of the kubeconfig context
+        /// Overrides the namespace saved with the context
+        #[arg(short = ARG_SHORT_NAMESPACE, long)]
+        namespace: Option<Namespace>,
+    },
+
+    /// Execute a command against an EKS cluster
+    ///
+    /// Runs the command with KUBECONFIG set to the context's kubeconfig, or without a
+    /// context to a temporary kubeconfig removed once the command exits.
+    Exec {
+        #[clap(flatten)]
+        target: EksTargetArgs,
+
+        /// Default namespace of the kubeconfig context
+        /// Overrides the namespace saved with the context
+        #[arg(short = ARG_SHORT_NAMESPACE, long)]
+        namespace: Option<Namespace>,
+
+        /// Command and arguments to execute
+        /// Must be provided after -- separator
+        /// Example: aws-auth eks exec -x prod -- kubectl get pods
+        #[arg(trailing_var_arg = true, required = true)]
+        arguments: Vec<String>,
+    },
+
+    /// Manage saved EKS contexts
+    ///
+    /// A context names an account, role, region and cluster, and keeps the cluster's
+    /// endpoint and certificate authority in a kubeconfig under <config-dir>/eks/contexts,
+    /// removed along with the context.
+    Context {
+        #[clap(subcommand)]
+        subcommand: EksContext,
+    },
+}
+
+/// Subcommands for EKS context management
+#[derive(Subcommand)]
+pub enum EksContext {
+    /// Create or update a context
+    ///
+    /// Looks the cluster up with the given account and role, which checks the role can reach
+    /// it, and saves its endpoint and certificate authority. The context's kubeconfigs sign in
+    /// through the config and SSO cache directories given here.
+    Set {
+        #[clap(flatten)]
+        assume: AssumeRoleArgs,
+
+        /// Name of the context to create or update
+        #[arg(value_parser = parse_context_name)]
+        name: ContextName,
+
+        /// Name of the EKS cluster
+        #[arg(short = ARG_SHORT_CLUSTER, long)]
+        cluster: String,
+
+        /// Default namespace for kubeconfigs generated from this context
+        #[arg(short = ARG_SHORT_NAMESPACE, long)]
+        namespace: Option<Namespace>,
+
+        /// Replace existing context if one exists with the same name
+        /// Default: false (prevents accidental overwrites)
+        #[arg(short = ARG_SHORT_OVERWRITE, long, default_value_t = false)]
+        overwrite: bool,
+    },
+
+    /// Delete a context
+    Unset {
+        #[clap(flatten)]
+        config: ConfigDirArgs,
+
+        /// Name of the context to remove
+        #[arg(value_parser = parse_context_name)]
+        name: ContextName,
+    },
+
+    /// Display saved contexts
+    List {
+        #[clap(flatten)]
+        config: ConfigDirArgs,
+
+        #[clap(flatten)]
+        formatting: FormatArgs,
+
+        /// Pick a context interactively and print only its name
+        /// The picker is drawn on the terminal through stderr
+        #[arg(
+            short = ARG_SHORT_SELECT,
+            long,
+            conflicts_with_all = ["output", "no_headers", "omit_fields"],
+            default_value_t = false
+        )]
+        select: bool,
+
+        /// With --select, print the path of the chosen context's kubeconfig instead
+        #[arg(long, requires = "select", default_value_t = false)]
+        path: bool,
+    },
+
+    /// Print the path of a context's kubeconfig
+    ///
+    /// Point KUBECONFIG at it. The file is read-only and removed with the context; a
+    /// namespace other than the saved one gets a file of its own beside it.
+    Path {
+        #[clap(flatten)]
+        config: ConfigDirArgs,
+
+        /// Name of the context
+        #[arg(value_parser = parse_context_name)]
+        name: ContextName,
+
+        /// Default namespace of the kubeconfig context
+        /// Overrides the namespace saved with the context
+        #[arg(short = ARG_SHORT_NAMESPACE, long)]
+        namespace: Option<Namespace>,
+    },
+
+    /// Fetch the endpoint and certificate authority of saved contexts again
+    Refresh {
+        #[clap(flatten)]
+        session: RoleSessionArgs,
+
+        /// Contexts to refresh
+        /// Default: every saved context
+        #[arg(value_parser = parse_context_name)]
+        names: Vec<ContextName>,
+    },
+}
+
+impl EksContext {
+    pub fn config_dir(&self) -> Option<&Path> {
+        match self {
+            EksContext::Set { assume, .. } => assume.session.sso.dirs.config_dir(),
+            EksContext::Unset { config, .. }
+            | EksContext::List { config, .. }
+            | EksContext::Path { config, .. } => config.config_dir(),
+            EksContext::Refresh { session, .. } => session.sso.dirs.config_dir(),
+        }
+    }
+}
+
+impl Eks {
+    pub fn config_dir(&self) -> Option<&Path> {
+        match self {
+            Eks::Token { token } => token.target.session.sso.dirs.config_dir(),
+            Eks::Kubeconfig { target, .. } | Eks::Exec { target, .. } => {
+                target.session.sso.dirs.config_dir()
+            }
+            Eks::Context { subcommand } => subcommand.config_dir(),
         }
     }
 }
@@ -757,6 +968,213 @@ mod tests {
         assert!(parse(&["-m", "raw"]).is_ok());
         assert!(parse(&["-m", "none", "-D", "out"]).is_ok());
         assert!(parse(&["-D", "out"]).is_ok(), "the default mode is group");
+    }
+
+    fn parse_eks(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(["aws-auth", "eks"].iter().chain(args))
+    }
+
+    fn parse_eks_target(subcommand: &str, target: &[&str]) -> Result<Cli, clap::Error> {
+        let trailing: &[&str] = if subcommand == "exec" {
+            &["--", "true"]
+        } else {
+            &[]
+        };
+        let args: Vec<&str> = [subcommand]
+            .iter()
+            .chain(target)
+            .chain(trailing)
+            .copied()
+            .collect();
+        parse_eks(&args)
+    }
+
+    fn eks_command(cli: Cli) -> Eks {
+        let Commands::Eks { subcommand } = cli.command else {
+            panic!("expected eks");
+        };
+        subcommand
+    }
+
+    const TARGET_SUBCOMMANDS: [&str; 3] = ["token", "kubeconfig", "exec"];
+
+    #[test]
+    fn a_token_is_only_printed_by_the_token_subcommand() {
+        let target = [
+            "--account",
+            "111111111111",
+            "--role",
+            "Admin",
+            "--region",
+            "eu-west-1",
+            "--cluster",
+            "prod",
+        ];
+        assert!(
+            parse_eks(&target).is_err(),
+            "the bare eks form was removed in favour of eks token"
+        );
+
+        let Eks::Token { token } = eks_command(parse_eks_target("token", &target).unwrap()) else {
+            panic!("expected eks token");
+        };
+        let target = token.target;
+        assert_eq!(target.assume_input.account.as_deref(), Some("111111111111"));
+        assert_eq!(target.assume_input.role.as_deref(), Some("Admin"));
+        assert_eq!(target.region, "eu-west-1");
+        assert_eq!(target.cluster.as_deref(), Some("prod"));
+        assert_eq!(target.context, None);
+    }
+
+    #[test]
+    fn bare_eks_shows_help() {
+        let err = parse_eks(&[]).err().expect("bare eks should not run");
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
+    }
+
+    #[test]
+    fn eks_flags_cannot_precede_a_subcommand() {
+        assert!(parse_eks(&["-c", "prod", "exec", "-x", "np", "--", "true"]).is_err());
+    }
+
+    #[test]
+    fn a_context_alone_selects_the_cluster() {
+        for subcommand in TARGET_SUBCOMMANDS {
+            let cli = parse_eks_target(subcommand, &["-x", "np"])
+                .unwrap_or_else(|err| panic!("{subcommand}: {err}"));
+            assert!(matches!(
+                eks_command(cli),
+                Eks::Token { .. } | Eks::Kubeconfig { .. } | Eks::Exec { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_context_conflicts_with_the_flags_it_replaces() {
+        let replaced: [&[&str]; 5] = [
+            &["-a", "111111111111", "-r", "Admin"],
+            &["-A", "prod"],
+            &["-c", "prod"],
+            &["-R", "eu-west-1"],
+            &["--sso-cache-dir", "/sso"],
+        ];
+        for subcommand in TARGET_SUBCOMMANDS {
+            for flags in replaced {
+                let target: Vec<&str> = ["-x", "np"].iter().chain(flags).copied().collect();
+                let err = parse_eks_target(subcommand, &target)
+                    .err()
+                    .unwrap_or_else(|| panic!("{subcommand} {flags:?} should conflict"));
+                assert_eq!(
+                    err.kind(),
+                    clap::error::ErrorKind::ArgumentConflict,
+                    "{subcommand} {flags:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_context_the_cluster_and_role_are_required() {
+        for subcommand in TARGET_SUBCOMMANDS {
+            assert!(
+                parse_eks_target(subcommand, &["-A", "prod"]).is_err(),
+                "{subcommand} without --cluster"
+            );
+            assert!(
+                parse_eks_target(subcommand, &["-c", "prod"]).is_err(),
+                "{subcommand} without an account, alias or context"
+            );
+            assert!(
+                parse_eks_target(subcommand, &["-A", "prod", "-c", "prod"]).is_ok(),
+                "{subcommand} with an alias and cluster"
+            );
+        }
+    }
+
+    #[test]
+    fn a_namespace_is_taken_wherever_a_kubeconfig_is_made() {
+        for subcommand in ["kubeconfig", "exec"] {
+            assert!(parse_eks_target(subcommand, &["-x", "np", "-n", "apps"]).is_ok());
+            assert!(
+                parse_eks_target(subcommand, &["-A", "prod", "-c", "prod", "-n", "apps"]).is_ok()
+            );
+        }
+        assert!(
+            parse_eks(&[
+                "context", "set", "np", "-A", "prod", "-c", "prod", "-n", "apps"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse_eks_target("token", &["-x", "np", "-n", "apps"]).is_err(),
+            "an ExecCredential has no namespace"
+        );
+    }
+
+    #[test]
+    fn selecting_a_context_cannot_be_formatted() {
+        assert!(parse_eks(&["context", "list", "-s"]).is_ok());
+        assert!(parse_eks(&["context", "list", "-s", "-o", "json"]).is_err());
+        assert!(parse_eks(&["context", "list", "-s", "-H"]).is_err());
+    }
+
+    #[test]
+    fn the_sso_cache_dir_is_only_chosen_when_a_context_is_set() {
+        assert!(parse_eks(&["context", "path", "np", "--sso-cache-dir", "/sso"]).is_err());
+        assert!(parse_eks(&["context", "list", "-s", "--sso-cache-dir", "/sso"]).is_err());
+        assert!(
+            parse_eks(&[
+                "context",
+                "set",
+                "np",
+                "-A",
+                "prod",
+                "-c",
+                "np",
+                "--sso-cache-dir",
+                "/sso"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_path_is_printed_only_for_a_selected_context() {
+        assert!(parse_eks(&["context", "list", "-s", "--path"]).is_ok());
+        assert!(parse_eks(&["context", "list", "--path"]).is_err());
+    }
+
+    #[test]
+    fn context_names_are_folded_to_lowercase_when_parsed() {
+        let Eks::Context {
+            subcommand: EksContext::Unset { name, .. },
+        } = eks_command(parse_eks(&["context", "unset", "NP"]).unwrap())
+        else {
+            panic!("expected context unset");
+        };
+        assert_eq!(name.as_str(), "np");
+
+        let Eks::Kubeconfig { target, .. } =
+            eks_command(parse_eks_target("kubeconfig", &["-x", "Np"]).unwrap())
+        else {
+            panic!("expected kubeconfig");
+        };
+        assert_eq!(
+            target.context.map(|name| name.to_string()).as_deref(),
+            Some("np")
+        );
+    }
+
+    #[test]
+    fn names_that_become_paths_are_checked_when_parsed() {
+        assert!(parse_eks(&["context", "path", "np", "-n", "kube-system"]).is_ok());
+        assert!(parse_eks(&["context", "path", "../np"]).is_err());
+        assert!(parse_eks(&["context", "path", "np", "-n", "../x"]).is_err());
+        assert!(parse_eks(&["context", "unset", ".hidden"]).is_err());
+        assert!(parse_eks_target("kubeconfig", &["-x", "a/b"]).is_err());
     }
 
     #[test]

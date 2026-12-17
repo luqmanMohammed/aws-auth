@@ -1,11 +1,9 @@
 use crate::aws_sso::cache::sealed_json::SealedJsonCacheManager;
 use crate::aws_sso::config::{CacheBackend, UnverifiedSsoConfig};
+use crate::commands::eks;
 use crate::utils::private_fs;
 use crate::utils::resolve_config_dir;
 use std::path::PathBuf;
-
-// Directories relative to the config directory
-const RELATIVE_DIRS: [&str; 1] = ["eks"];
 
 pub struct ExecInitInputs {
     pub config_dir: Option<PathBuf>,
@@ -116,14 +114,12 @@ pub fn exec_init(exec_inputs: ExecInitInputs) -> Result<(), std::io::Error> {
             std::fs::remove_dir_all(&config_dir)?;
         }
         private_fs::create_dir_all(&config_dir)?;
-        for dir in RELATIVE_DIRS {
-            private_fs::create_dir_all(&config_dir.join(dir))?;
-        }
         eprintln!(
             "INFO: Successfully created configuration directory at {}",
             config_dir.display()
         );
     }
+    eks::create_dirs(&config_dir)?;
 
     let contents = serde_json::to_vec_pretty(&sso_config)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
@@ -178,6 +174,8 @@ mod tests {
             .expect("a written config should be valid")
     }
 
+    const EKS_DIRS: [&str; 3] = ["eks/tokens", "eks/contexts", "eks/exec"];
+
     #[test]
     fn creates_the_config_and_the_relative_directories() {
         let dir = TempDir::new("init-create");
@@ -185,7 +183,7 @@ mod tests {
         let config_dir = created(&dir, "https://a.awsapps.com/start", "eu-west-2");
 
         assert!(config_dir.join("config.json").is_file());
-        for relative in RELATIVE_DIRS {
+        for relative in EKS_DIRS {
             assert!(
                 config_dir.join(relative).is_dir(),
                 "{relative} should have been created"
@@ -247,6 +245,21 @@ mod tests {
             "https://a.awsapps.com/start",
             "the untouched value survives"
         );
+    }
+
+    #[test]
+    fn update_creates_directories_an_older_version_did_not() {
+        let dir = TempDir::new("init-update-dirs");
+        let config_dir = created(&dir, "https://a.awsapps.com/start", "eu-west-2");
+        std::fs::remove_dir_all(config_dir.join("eks")).unwrap();
+
+        let mut args = inputs(&config_dir);
+        args.update = true;
+        exec_init(args).expect("update should succeed");
+
+        for relative in EKS_DIRS {
+            assert!(config_dir.join(relative).is_dir(), "{relative}");
+        }
     }
 
     #[test]
