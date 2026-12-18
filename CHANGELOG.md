@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.6.2...v0.7.0) - 2026-12-18
+
+### Added
+
+- add zsh kctx helpers for switching EKS contexts
+- [**breaking**] replace eks with token, kubeconfig, exec and context subcommands
+
+### Changed
+
+- compose command flags from shared argument groups
+- move child process spawning to utils::process
+- move the AWS API clients under src/aws with one shared runtime
+
+### Fixed
+
+- allow clearing the read-only flag of context kubeconfigs on windows
+
 ## [0.6.2](https://github.com/luqmanMohammed/aws-auth/compare/v0.6.1...v0.6.2) - 2026-12-12
 
 ### Dependencies
