@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - add zsh kctx helpers for switching EKS contexts
-- [**breaking**] replace eks with token, kubeconfig, exec and context subcommands
+- [**breaking**] replace eks with token, kubeconfig, exec and context subcommands; kubeconfigs calling `aws-auth eks -A …` need `token` added to their args
 
 ### Changed
+
+- move the EKS token cache to `eks/tokens`; tokens cached directly in `eks/` are no longer read, so remove them with `rm <config-dir>/eks/eks-*`
 
 - compose command flags from shared argument groups
 - move child process spawning to utils::process
