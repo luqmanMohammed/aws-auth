@@ -68,11 +68,9 @@ pub enum Error {
     #[error("No EKS contexts saved, add one with aws-auth eks context set")]
     NoContexts,
     #[error("Error selecting EKS context: {0}")]
-    Select(dialoguer::Error),
+    Select(#[from] crate::utils::select::Error),
     #[error("No EKS context selected")]
     NothingSelected,
-    #[error("Selecting an EKS context needs a terminal on stderr")]
-    NotATerminal,
     #[error("Error describing EKS cluster {0}: {1}")]
     DescribeCluster(String, Box<SdkError<DescribeClusterError, Response>>),
     #[error("EKS cluster {0} has no endpoint or certificate authority yet")]
