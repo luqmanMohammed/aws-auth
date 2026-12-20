@@ -41,6 +41,7 @@ eval "$(aws-auth eval -a 111111111111 -r AdminRole)"
 # save some typing
 aws-auth alias set prod -a 111111111111 -r AdminRole
 aws-auth exec -A prod -- aws s3 ls
+aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interactively
 ```
 
 ## Commands
@@ -81,11 +82,31 @@ there. `init` configures a machine once and is long-only apart from `-C`.
 
 ```sh
 eval "$(aws-auth eval -A prod)"          # export AWS_… (PowerShell $env:… on Windows)
-aws-auth eval -A prod --output json      # machine readable
+aws-auth eval -A prod --output json      # credential_process JSON
 ```
 
 Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`,
-`AWS_DEFAULT_REGION` and `AWS_SSO_SESSION_EXPIRATION`.
+`AWS_DEFAULT_REGION` and `AWS_AUTH_SESSION_EXPIRATION`.
+
+The syntax follows the platform: `sh` (`export`) on macOS and Linux, `powershell` (`$env:`) on
+Windows. `--shell` picks the other one, such as `--shell sh` for Git Bash on Windows or
+`--shell powershell` for pwsh on Linux. fish reads the `sh` syntax.
+
+`--output json` prints the
+[`credential_process`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html)
+format (`Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`,
+`AccountId`) plus `Region`, which SDKs ignore. So any AWS SDK or the AWS CLI can get
+credentials from aws-auth directly:
+
+```ini
+# ~/.aws/config
+[profile prod]
+credential_process = aws-auth eval -A prod --output json
+region = eu-west-2
+```
+
+The SDK runs the command without a terminal, so sign in to SSO from a shell first if the
+session has expired.
 
 ### exec
 
@@ -159,22 +180,65 @@ Before 0.7 they sat directly in `eks/`; those are no longer read, so remove them
 `rm <config-dir>/eks/eks-*`. `--eks-expiry` tunes the
 token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS accepts; default 14m20s).
 
-#### Shell integration (zsh)
+### Shell integration
 
-[`scripts/aws-auth-eks.zsh`](scripts/aws-auth-eks.zsh) switches a shell between contexts:
+[`scripts/`](scripts/) has the same helpers for zsh, bash, fish and PowerShell. They switch a
+shell between aliases and EKS contexts and show both in the prompt. Each expects `aws-auth` on
+`PATH`.
+
+zsh:
 
 ```sh
-source /path/to/aws-auth/scripts/aws-auth-eks.zsh
+wget -qO ~/.aws-auth.zsh https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.zsh
+cat >> ~/.zshrc <<'EOF'
+source ~/.aws-auth.zsh
 setopt prompt_subst
-RPS1='$(kctx_status)'"$RPS1"     # shows [context|namespace]
+RPS1='$(awsauth_status)$(kctx_status)'"$RPS1"
+EOF
 ```
 
+bash:
+
+```sh
+wget -qO ~/.aws-auth.bash https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.bash
+cat >> ~/.bashrc <<'EOF'
+source ~/.aws-auth.bash
+PS1='$(awsauth_status)$(kctx_status) '"$PS1"
+EOF
+```
+
+fish loads anything in `conf.d` itself; add `awsauth_status` and `kctx_status` to your
+`fish_right_prompt` to show them:
+
+```fish
+wget -qO ~/.config/fish/conf.d/aws-auth.fish https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.fish
+```
+
+PowerShell; add `$(awsauth_status)$(kctx_status)` to your `prompt` function to show them:
+
+```powershell
+$path = Join-Path (Split-Path $PROFILE) 'aws-auth.ps1'
+Invoke-WebRequest https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.ps1 -OutFile $path
+Add-Content $PROFILE ". '$path'"
+```
+
+- `awsauth` picks an alias interactively; `awsauth prod` skips the picker and `awsauth -t prod`
+  refreshes the STS credentials. New credentials replace the old ones whole; if fetching them
+  fails, the shell keeps what it had. The alias is kept in `AWS_AUTH_ALIAS`.
+- `awsauth_clean` removes the credentials and the alias.
+- `awsauth_status` shows `(prod 1h42m)`: green with more than an hour left, yellow with more than
+  half an hour, red below that, and `expired` after. It counts down to
+  `AWS_AUTH_SESSION_EXPIRATION`, when the role credentials expire, and only changes when the
+  prompt is drawn.
 - `kctx` picks a context interactively; `kctx np` or `kctx np kube-system` skip the picker.
   It points `KUBECONFIG` at `aws-auth eks context path`. A namespace given is taken as is;
   without one, `kubectl config view` reads the context's saved namespace, or it is `default`. Redefining or refreshing the context
   updates the file, so every shell on it follows.
 - `kctx_clean` leaves the context.
 - `kctx_status` only reads environment variables, so the prompt never calls kubectl.
+
+Each script asks `eval` for its own syntax with `--shell`, so it works with the binary of any
+platform, including bash in Git Bash on Windows. Colours outside zsh are plain ANSI escapes, which older Windows consoles may not render.
 
 ### batch exec
 
@@ -209,7 +273,7 @@ their stderr on stderr, and outside `raw` they get no stdin:
 `-D <dir>` also saves each account's output to `<account>-stdout.log` /
 `<account>-stderr.log`, with any mode but `raw`, and adds a line per account to
 `<dir>/results.jsonl`: `status` is `ok`, `failed`, `skipped` or `unresolved`, with `role`,
-`exit_code` or `error`, and the log file names where they apply.
+`exitCode` or `error`, and the log file names where they apply.
 
 ```sh
 aws-auth batch exec -m tag -r ReadOnly -- aws s3 ls | grep my-bucket

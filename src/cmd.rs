@@ -70,7 +70,7 @@ impl std::fmt::Display for OutputFormat {
 /// Defines output format options for eval command results
 #[derive(clap::ValueEnum, Clone, Debug)]
 pub enum EvalOutputFormat {
-    /// JSON formatted output for programmatic consumption
+    /// JSON in the credential_process format, plus Region
     Json,
     /// Plain text formatted output for shell readability
     Eval,
@@ -83,6 +83,22 @@ impl std::fmt::Display for EvalOutputFormat {
             EvalOutputFormat::Eval => write!(f, "eval"),
         }
     }
+}
+
+/// Shell syntax of the eval output format
+#[derive(clap::ValueEnum, Clone, Debug, PartialEq, Eq)]
+pub enum EvalShell {
+    /// export NAME='value', read by sh, bash, zsh and fish
+    Sh,
+    /// $env:NAME="value", read by PowerShell
+    Powershell,
+}
+
+impl EvalShell {
+    #[cfg(windows)]
+    pub const NATIVE: EvalShell = EvalShell::Powershell;
+    #[cfg(not(windows))]
+    pub const NATIVE: EvalShell = EvalShell::Sh;
 }
 
 fn validate_account_id(s: &str) -> Result<String, String> {
@@ -109,6 +125,23 @@ fn parse_duration(s: &str) -> Result<SignedDuration, String> {
         .map_err(|err| {
             format!("expected a duration such as 30s, 5m, 2h or 1d (or plain seconds): {err}")
         })
+}
+
+/// AWS's own partition patterns list the known prefixes, so they would reject a region launched
+/// after them; this checks only the shape every region shares, such as eu-west-2 or us-gov-west-1.
+fn parse_region(s: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> = s.split('-').collect();
+    let number = parts.pop().unwrap_or_default();
+    let words_valid = parts.len() >= 2
+        && parts
+            .iter()
+            .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()));
+    let number_valid = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    if words_valid && number_valid {
+        Ok(s.to_string())
+    } else {
+        Err("expected a region such as eu-west-2 or us-gov-west-1".to_string())
+    }
 }
 
 fn parse_eks_expiry(s: &str) -> Result<SignedDuration, String> {
@@ -231,7 +264,7 @@ pub struct AssumeRoleArgs {
 
     /// AWS region to use for operations
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 }
 
@@ -267,7 +300,7 @@ pub enum Commands {
         sso_start_url: Option<String>,
 
         /// AWS region where the SSO service is hosted (e.g., us-east-1)
-        #[arg(long)]
+        #[arg(long, value_parser = parse_region)]
         sso_region: Option<String>,
 
         /// Interval between retry attempts, such as 5s or 1m (plain numbers are seconds)
@@ -398,6 +431,10 @@ pub enum CoreCommands {
         /// Output format
         #[arg(long, short=ARG_SHORT_OUTPUT, default_value_t=EvalOutputFormat::Eval)]
         output: EvalOutputFormat,
+
+        /// Shell syntax of the eval output format, ignored with --output json
+        #[arg(long, value_enum, default_value_t = EvalShell::NATIVE)]
+        shell: EvalShell,
     },
 
     /// Execute a command with AWS credentials
@@ -448,7 +485,7 @@ pub struct EksTargetArgs {
 
     /// AWS region of the EKS cluster
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 
     #[command(flatten)]
@@ -695,6 +732,16 @@ pub enum Alias {
         /// Optional formatting arguments for the output
         #[clap(flatten)]
         formatting: FormatArgs,
+
+        /// Pick an alias interactively and print only its name
+        /// The picker is drawn on the terminal through stderr
+        #[arg(
+            short = ARG_SHORT_SELECT,
+            long,
+            conflicts_with_all = ["output", "no_headers", "omit_fields"],
+            default_value_t = false
+        )]
+        select: bool,
     },
 }
 
@@ -768,7 +815,7 @@ pub struct BatchArgs {
 
     /// AWS region for operations
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 
     /// Number of concurrent operations to perform (at least 1)
@@ -917,6 +964,65 @@ mod tests {
     }
 
     #[test]
+    fn regions_of_every_partition_are_accepted() {
+        for region in [
+            "eu-west-2",
+            "ap-southeast-7",
+            "mx-central-1",
+            "cn-north-1",
+            "us-gov-west-1",
+            "us-iso-east-1",
+            "us-isob-east-1",
+            "eu-isoe-west-1",
+            "us-isof-south-1",
+            "eusc-de-east-1",
+        ] {
+            assert_eq!(parse_region(region).as_deref(), Ok(region));
+        }
+    }
+
+    #[test]
+    fn malformed_regions_are_rejected() {
+        for region in [
+            "",
+            "eu-west2",
+            "euwest-2",
+            "eu-west-",
+            "eu--2",
+            "-eu-west-2",
+            "EU-WEST-2",
+            "eu-west-2 ",
+            "eu-west-2a",
+            "x'; touch oops; '",
+        ] {
+            assert!(parse_region(region).is_err(), "{region:?}");
+        }
+    }
+
+    #[test]
+    fn every_region_flag_is_validated() {
+        let rejects = |args: &[&str]| {
+            let err = Cli::try_parse_from(args)
+                .err()
+                .unwrap_or_else(|| panic!("{args:?} should be rejected"));
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{args:?}"
+            );
+        };
+
+        rejects(&["aws-auth", "eval", "-A", "np", "-R", "eu-west2"]);
+        rejects(&["aws-auth", "init", "--sso-region", "eu-west2"]);
+        rejects(&[
+            "aws-auth", "eks", "token", "-A", "np", "-c", "main", "-R", "eu-west2",
+        ]);
+        rejects(&[
+            "aws-auth", "batch", "exec", "-r", "admin", "-R", "eu-west2", "--", "true",
+        ]);
+    }
+
+    #[test]
     fn the_eks_expiry_is_bounded_by_what_eks_accepts() {
         assert_eq!(parse_eks_expiry("1s"), Ok(SignedDuration::from_secs(1)));
         assert_eq!(parse_eks_expiry("15m"), Ok(SignedDuration::from_mins(15)));
@@ -968,6 +1074,50 @@ mod tests {
         assert!(parse(&["-m", "raw"]).is_ok());
         assert!(parse(&["-m", "none", "-D", "out"]).is_ok());
         assert!(parse(&["-D", "out"]).is_ok(), "the default mode is group");
+    }
+
+    #[test]
+    fn alias_list_selects_with_the_same_short_flag_as_eks_contexts() {
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(["aws-auth", "alias", "list"].iter().chain(args));
+
+        let cli = parse(&["-s"]).expect("-s should parse");
+        let Commands::Alias {
+            subcommand: Alias::List { select, .. },
+        } = cli.command
+        else {
+            panic!("expected alias list");
+        };
+        assert!(select);
+
+        for formatting in [&["-o", "json"][..], &["-H"], &["-O", "role"]] {
+            let args: Vec<&str> = ["--select"].iter().chain(formatting).copied().collect();
+            let err = parse(&args)
+                .err()
+                .unwrap_or_else(|| panic!("--select with {formatting:?} should be rejected"));
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
+    fn the_eval_shell_defaults_to_the_platform_and_can_be_chosen() {
+        let shell = |args: &[&str]| {
+            let cli = Cli::try_parse_from(["aws-auth", "eval", "-A", "np"].iter().chain(args))
+                .expect("eval should parse");
+            let Commands::Core(CoreCommands::Eval { shell, .. }) = cli.command else {
+                panic!("expected eval");
+            };
+            shell
+        };
+
+        assert_eq!(shell(&[]), EvalShell::NATIVE);
+        assert_eq!(shell(&["--shell", "sh"]), EvalShell::Sh);
+        assert_eq!(shell(&["--shell", "powershell"]), EvalShell::Powershell);
+        assert_eq!(
+            shell(&["-o", "json", "--shell", "sh"]),
+            EvalShell::Sh,
+            "ignored with json rather than rejected"
+        );
     }
 
     fn parse_eks(args: &[&str]) -> Result<Cli, clap::Error> {

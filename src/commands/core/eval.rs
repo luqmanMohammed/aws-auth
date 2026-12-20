@@ -4,52 +4,89 @@ use jiff::Timestamp;
 
 use aws_sdk_ssooidc::config::Credentials;
 
-use crate::cmd::EvalOutputFormat;
+use serde::Serialize;
+
+use crate::cmd::{EvalOutputFormat, EvalShell};
 
 pub struct ExecEvalInputs<'a> {
     pub region: Region,
+    pub account: &'a str,
     pub output: &'a EvalOutputFormat,
+    pub shell: &'a EvalShell,
+}
+
+/// The shape AWS SDKs read from a `credential_process`, so `aws-auth eval -o json` can be one.
+/// Region is not part of it; SDKs ignore keys they do not know.
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct CredentialProcess<'a> {
+    version: u8,
+    access_key_id: &'a str,
+    secret_access_key: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expiration: Option<String>,
+    account_id: &'a str,
+    region: &'a str,
+}
+
+impl<'a> CredentialProcess<'a> {
+    fn new(credentials: &'a Credentials, region: &'a Region, account_id: &'a str) -> Self {
+        Self {
+            version: 1,
+            access_key_id: credentials.access_key_id(),
+            secret_access_key: credentials.secret_access_key(),
+            session_token: credentials.session_token(),
+            expiration: expiration(credentials),
+            account_id,
+            region: region.as_ref(),
+        }
+    }
 }
 
 pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
     match exec_inputs.output {
         EvalOutputFormat::Json => {
-            let output = serde_json::json!({
-                "access_key_id": credentials.access_key_id(),
-                "secret_access_key": credentials.secret_access_key(),
-                "region": exec_inputs.region.to_string(),
-                "session_token": credentials.session_token(),
-                "expiration": expiration(&credentials)
-            });
-            println!("{}", output)
+            let output =
+                CredentialProcess::new(&credentials, &exec_inputs.region, exec_inputs.account);
+            println!(
+                "{}",
+                serde_json::to_string(&output).expect("strings and a number always serialize")
+            )
         }
-        EvalOutputFormat::Eval => {
-            #[cfg(windows)]
-            let (prefix, quote) = ("$env:", '"');
-            #[cfg(not(windows))]
-            let (prefix, quote) = ("export ", '\'');
-
-            println!(
-                "{prefix}AWS_ACCESS_KEY_ID={quote}{}{quote}",
-                credentials.access_key_id()
-            );
-            println!(
-                "{prefix}AWS_SECRET_ACCESS_KEY={quote}{}{quote}",
-                credentials.secret_access_key()
-            );
-            if let Some(token) = credentials.session_token() {
-                println!("{prefix}AWS_SESSION_TOKEN={quote}{token}{quote}");
-            }
-            println!("{prefix}AWS_REGION={quote}{}{quote}", exec_inputs.region);
-            println!(
-                "{prefix}AWS_DEFAULT_REGION={quote}{}{quote}",
-                exec_inputs.region
-            );
-            if let Some(expiry) = expiration(&credentials) {
-                println!("{prefix}AWS_SSO_SESSION_EXPIRATION={quote}{expiry}{quote}");
-            }
-        }
+        EvalOutputFormat::Eval => print!(
+            "{}",
+            shell_exports(&credentials, &exec_inputs.region, exec_inputs.shell)
+        ),
     }
+}
+
+fn shell_exports(credentials: &Credentials, region: &Region, shell: &EvalShell) -> String {
+    let (prefix, quote) = match shell {
+        EvalShell::Sh => ("export ", '\''),
+        EvalShell::Powershell => ("$env:", '"'),
+    };
+
+    let mut vars = vec![
+        ("AWS_ACCESS_KEY_ID", credentials.access_key_id().to_string()),
+        (
+            "AWS_SECRET_ACCESS_KEY",
+            credentials.secret_access_key().to_string(),
+        ),
+    ];
+    if let Some(token) = credentials.session_token() {
+        vars.push(("AWS_SESSION_TOKEN", token.to_string()));
+    }
+    vars.push(("AWS_REGION", region.to_string()));
+    vars.push(("AWS_DEFAULT_REGION", region.to_string()));
+    if let Some(expiry) = expiration(credentials) {
+        vars.push(("AWS_AUTH_SESSION_EXPIRATION", expiry));
+    }
+
+    vars.iter()
+        .map(|(name, value)| format!("{prefix}{name}={quote}{value}{quote}\n"))
+        .collect()
 }
 
 fn expiration(credentials: &Credentials) -> Option<String> {
@@ -62,6 +99,17 @@ mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
 
+    fn credentials(token: Option<&str>) -> Credentials {
+        let expiry = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        Credentials::new(
+            "id",
+            "secret",
+            token.map(str::to_string),
+            Some(expiry),
+            "test",
+        )
+    }
+
     #[test]
     fn the_expiration_is_rfc3339_utc_truncated_to_whole_seconds() {
         let expiry = UNIX_EPOCH + Duration::new(1_800_000_000, 987_654_321);
@@ -71,5 +119,85 @@ mod tests {
             expiration(&credentials).as_deref(),
             Some("2027-01-15T08:00:00Z")
         );
+    }
+
+    #[test]
+    fn json_is_in_the_credential_process_shape() {
+        let region = Region::new("eu-west-2");
+
+        let credentials = credentials(Some("token"));
+
+        assert_eq!(
+            serde_json::to_value(CredentialProcess::new(
+                &credentials,
+                &region,
+                "111111111111"
+            ))
+            .unwrap(),
+            serde_json::json!({
+                "Version": 1,
+                "AccessKeyId": "id",
+                "SecretAccessKey": "secret",
+                "SessionToken": "token",
+                "Expiration": "2027-01-15T08:00:00Z",
+                "AccountId": "111111111111",
+                "Region": "eu-west-2",
+            })
+        );
+    }
+
+    #[test]
+    fn json_leaves_out_a_missing_session_token() {
+        let region = Region::new("eu-west-2");
+
+        let credentials = credentials(None);
+
+        let json = serde_json::to_value(CredentialProcess::new(
+            &credentials,
+            &region,
+            "111111111111",
+        ))
+        .unwrap();
+
+        assert!(json.get("SessionToken").is_none(), "{json}");
+    }
+
+    #[test]
+    fn sh_exports_are_single_quoted() {
+        let region = Region::new("eu-west-2");
+
+        assert_eq!(
+            shell_exports(&credentials(Some("token")), &region, &EvalShell::Sh),
+            "export AWS_ACCESS_KEY_ID='id'\n\
+             export AWS_SECRET_ACCESS_KEY='secret'\n\
+             export AWS_SESSION_TOKEN='token'\n\
+             export AWS_REGION='eu-west-2'\n\
+             export AWS_DEFAULT_REGION='eu-west-2'\n\
+             export AWS_AUTH_SESSION_EXPIRATION='2027-01-15T08:00:00Z'\n"
+        );
+    }
+
+    #[test]
+    fn powershell_sets_env_double_quoted() {
+        let region = Region::new("eu-west-2");
+
+        assert_eq!(
+            shell_exports(&credentials(Some("token")), &region, &EvalShell::Powershell),
+            "$env:AWS_ACCESS_KEY_ID=\"id\"\n\
+             $env:AWS_SECRET_ACCESS_KEY=\"secret\"\n\
+             $env:AWS_SESSION_TOKEN=\"token\"\n\
+             $env:AWS_REGION=\"eu-west-2\"\n\
+             $env:AWS_DEFAULT_REGION=\"eu-west-2\"\n\
+             $env:AWS_AUTH_SESSION_EXPIRATION=\"2027-01-15T08:00:00Z\"\n"
+        );
+    }
+
+    #[test]
+    fn no_session_token_line_without_a_token() {
+        let region = Region::new("eu-west-2");
+
+        let exports = shell_exports(&credentials(None), &region, &EvalShell::Sh);
+
+        assert!(!exports.contains("AWS_SESSION_TOKEN"), "{exports}");
     }
 }

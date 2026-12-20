@@ -4,6 +4,7 @@ pub mod formatters;
 pub mod lockout;
 pub mod private_fs;
 pub mod process;
+pub mod select;
 pub mod stdmux;
 #[cfg(test)]
 pub mod test_support;

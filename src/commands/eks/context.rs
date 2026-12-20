@@ -6,11 +6,8 @@ use crate::aws::eks::EksSdkAdapter;
 use crate::aws_sso::build_sso_mgr_cached;
 use crate::cmd::{EksContext, FormatArgs, OutputFormat, RoleSessionArgs};
 use crate::utils::formatters::{self, TabularFormatter, json::JsonFormatter, text::TextFormatter};
-use crate::utils::resolve_assume_identifier;
+use crate::utils::{resolve_assume_identifier, select};
 use aws_config::Region;
-use dialoguer::FuzzySelect;
-use dialoguer::console::Term;
-use dialoguer::theme::ColorfulTheme;
 use std::path::Path;
 
 const LIST_FIELDS: [&str; 6] = [
@@ -34,12 +31,6 @@ fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<ContextNam
     if contexts.is_empty() {
         return Err(Error::NoContexts);
     }
-    // Keys are read from the controlling terminal whatever stderr is, so without this the
-    // picker waits for input it never draws.
-    let term = Term::stderr();
-    if !term.is_term() {
-        return Err(Error::NotATerminal);
-    }
 
     let width = contexts
         .iter()
@@ -61,14 +52,7 @@ fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<ContextNam
         })
         .collect();
 
-    let chosen = FuzzySelect::with_theme(&ColorfulTheme::default())
-        .with_prompt("EKS context")
-        .items(&rows)
-        .default(0)
-        .interact_on_opt(&term)
-        .map_err(Error::Select)?;
-
-    chosen
+    select::fuzzy_select("EKS context", &rows)?
         .map(|index| contexts[index].0.clone())
         .ok_or(Error::NothingSelected)
 }
