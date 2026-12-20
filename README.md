@@ -8,6 +8,27 @@ It keeps one SSO session in a local cache and exchanges it for short-lived role
 credentials on demand, so you sign in through the browser about as often as your
 Identity Center session duration requires and not once per command.
 
+- [Install](#install)
+- [Getting started](#getting-started)
+- [Commands](#commands)
+  - [eval](#eval)
+  - [exec](#exec)
+  - [eks](#eks)
+    - [eks context](#eks-context)
+    - [eks exec](#eks-exec)
+    - [eks kubeconfig](#eks-kubeconfig)
+    - [eks token](#eks-token)
+  - [batch exec](#batch-exec)
+  - [Output formats](#output-formats)
+- [Shell integration](#shell-integration)
+- [Configuration](#configuration)
+- [Keyring-protected cache](#keyring-protected-cache)
+- [Headless hosts](#headless-hosts)
+- [Rate limiting](#rate-limiting)
+- [Notes on behaviour](#notes-on-behaviour)
+- [Development](#development)
+- [Licence](#licence)
+
 ## Install
 
 Linux and macOS, into `~/.local/bin`:
@@ -23,14 +44,22 @@ irm https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/insta
 ```
 
 Run the same command again to update; it does nothing if the latest release is already
-installed. To pin a release or pick the directory, pass `sh -s -- --version v0.7.0 --dir
-/usr/local/bin`, or on Windows `& ([scriptblock]::Create((irm <url>))) -Version v0.7.0
--InstallDir C:\tools`. Each download is checked against the release's `SHA256SUMS`.
+installed. Each download is checked against the release's `SHA256SUMS`. To pin a release or
+pick the directory:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/install.sh \
+  | sh -s -- --version v0.7.0 --dir /usr/local/bin
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/install.ps1))) -Version v0.7.0 -InstallDir C:\tools
+```
 
 Or download a build from the [releases page](../../releases). Artifacts are published for
 Linux x64 and arm64 (statically linked against musl), macOS arm64, and Windows x64.
 
-To build from source you need Rust 1.88 or later:
+To build from source you need Rust 1.94.1 or later:
 
 ```sh
 cargo build --release
@@ -81,19 +110,14 @@ Every credential-taking command accepts either `-a <account-id> -r <role>` or
 | Flag | Meaning |
 | --- | --- |
 | `-C`, `--config-dir` | Config directory. Also read from `AWS_AUTH_CONFIG_DIR`. Defaults to `~/.aws-auth` |
+| `--sso-cache-dir` | Where the SSO session is cached. Defaults to the config directory |
 | `-R`, `--region` | AWS region for the credentials. Defaults to `eu-west-2` |
 | `-t`, `--refresh-sts-token` | Ignore the cached role credentials and fetch new ones |
-| `-i`, `--ignore-cache` | Discard the SSO client registration too, forcing a new device authorization. On `sso` and `batch` listings it also refetches the cached accounts and roles; use `--refresh-list` there to refetch them while keeping the current sign-in |
+| `-i`, `--ignore-cache` | Ignore every cache, including the SSO client registration, forcing a new device authorization |
 
-`--help` on any subcommand lists the rest.
-
-A short flag means the same long flag in every command, so `-o` is always `--output` and
-never `--output-dir`. Where two names want the same letter the second takes the uppercase
-form — `-a`/`-A` account/alias, `-r`/`-R` role/region, `-c`/`-C` cluster/config-dir,
-`-o`/`-O` output/omit-fields, `-f`/`-F` filter/fail-fast, `-d`/`-D` debug/output-dir,
-`-p`/`-P` parallel/allow-partial. `-x` is `--context`, as both cases of `c` are taken. The
-list forms `batch` takes share the letter of their singular, so `-a` is `--account-ids`
-there. `init` configures a machine once and is long-only apart from `-C`.
+`sso` listings and `batch` take `--refresh-list` to refetch the cached account list while
+keeping the current sign-in; `-i` refetches it too. `--help` on any subcommand lists the rest,
+and a short flag means the same long flag in every command.
 
 ### eval
 
@@ -139,9 +163,13 @@ by a signal is reported as `128 + signal`, the same as a shell does.
 
 `token`, `kubeconfig` and `exec` pick a cluster either with `-a <account-id> -r <role>`
 or `-A <alias>` plus `-c <cluster>` (and `-R <region>`), or with a saved context, `-x <name>`.
+Upgrading from before 0.7? See the [changelog](CHANGELOG.md#070---2026-12-18).
+
+#### eks context
+
+A context looks the cluster up once and keeps its endpoint and CA.
 
 ```sh
-# save a context: looks the cluster up once and keeps its endpoint and CA
 aws-auth eks context set np -A np-admin -c np-london -R eu-west-2 -n apps
 aws-auth eks context list                 # -s to pick one and print its name, -s --path its kubeconfig
 aws-auth eks context path np              # the context's kubeconfig, -n for another namespace
@@ -150,15 +178,53 @@ aws-auth eks context unset np             # also removes its kubeconfigs
 
 export KUBECONFIG="$(aws-auth eks context path np)"
 export KUBECONFIG="$(aws-auth eks context list -s --path)"   # pick one interactively
-aws-auth eks kubeconfig -x np > np.json   # print a kubeconfig, -n to override the namespace
-aws-auth eks exec -x np -- kubectl get pods
-aws-auth eks kubeconfig -A np-admin -c np-london   # no context: describes the cluster now
 ```
 
-`eks token` prints a `client.authentication.k8s.io/v1beta1` `ExecCredential`, so it
-can be used directly as a kubeconfig credential plugin. Before 0.7, `aws-auth eks` printed it
-without a subcommand; that form is gone, so kubeconfigs calling `aws-auth eks -A …` need
-`token` added to their args:
+Each context keeps its kubeconfigs under `<config-dir>/eks/contexts/<name>/`:
+
+- `kubeconfig.json` uses the saved namespace, and `kubeconfig-<namespace>.json` is written for
+  any other namespace asked for with `-n`.
+- `context set` and `context refresh` rewrite them, and `context unset` deletes them.
+- They are read-only, because every shell on the context shares them: `kubectl config
+  set-context` fails rather than changing another shell's target. Use `context path -n`
+  for another namespace instead.
+- They sign in through the config directory the context lives in and the `--sso-cache-dir`
+  given to `context set`. To change it, run `context set -w` (overwrite) again with the new
+  directory.
+- They run the `aws-auth` binary that set the context, or last refreshed it, by its absolute
+  path.
+
+Context names may use lowercase letters, digits, `.`, `_` and `-`, and not start with `.`; a
+name typed in capitals is folded to lowercase.
+
+#### eks exec
+
+```sh
+aws-auth eks exec -x np -- kubectl get pods
+```
+
+It signs in first, so any device authorization happens before the command starts, then runs
+the command with `KUBECONFIG` set to the context's kubeconfig. Without a context it writes a
+kubeconfig for the run under `<config-dir>/eks/exec` and removes it when the command exits; one
+left behind by a killed run is removed by a later `exec` after seven days. It exits with the
+command's status, like `exec`.
+
+#### eks kubeconfig
+
+```sh
+aws-auth eks kubeconfig -x np > np.json             # -n to override the namespace
+aws-auth eks kubeconfig -A np-admin -c np-london    # no context: describes the cluster now
+```
+
+It prints a kubeconfig whose user runs [`eks token`](#eks-token), with the account, role,
+region and cluster spelled out, so the file holds no secret and keeps working after its
+context is unset. It is JSON, which kubectl reads like YAML. Without `-x` it calls
+`DescribeCluster` with the role, which needs `eks:DescribeCluster`.
+
+#### eks token
+
+It prints a `client.authentication.k8s.io/v1beta1` `ExecCredential`, so it can be used
+directly as a kubeconfig credential plugin:
 
 ```yaml
 users:
@@ -170,92 +236,10 @@ users:
         args: ["eks", "token", "-A", "prod", "-c", "my-cluster", "-R", "eu-west-2"]
 ```
 
-`eks kubeconfig` writes exactly that, with the account, role, region and cluster spelled
-out, so the file holds no secret and keeps working after its context is unset. It is JSON,
-which kubectl reads like YAML. Without `-x` it calls `DescribeCluster` with the role, which
-needs `eks:DescribeCluster`.
-
-Each context keeps its kubeconfig under `<config-dir>/eks/contexts/<name>/`: `kubeconfig.json`
-with the saved namespace, and `kubeconfig-<namespace>.json` for any other namespace asked for.
-`context set` and `refresh` rewrite them, `context unset` deletes them. They are read-only,
-because every shell on the context shares them, so `kubectl config set-context` fails rather
-than changing another shell's target; pass `-n` to `context path` instead. For the same reason they sign in through the config directory the context lives in
-and the `--sso-cache-dir` given to `context set`; change it with `context set -w`. They run
-the `aws-auth` binary that set the context, or last refreshed it, by its absolute path.
-Context names may use lowercase letters, digits, `.`, `_` and `-`, and not start with `.`; a
-name typed in capitals is folded to lowercase.
-
-`eks exec` signs in first, so any device authorization happens before the command starts,
-then runs it with `KUBECONFIG` set to the context's kubeconfig. Without a context it writes a
-kubeconfig for the run under `<config-dir>/eks/exec` and removes it when the command exits; one
-left behind by a killed run is removed by a later `exec` after seven days.
-It exits with the command's status, like `exec`.
-
 Tokens are cached per account, role, region and cluster under `<config-dir>/eks/tokens`
 (`--eks-cache-dir` to change it), and entries left untouched for seven days are cleaned up.
-Before 0.7 they sat directly in `eks/`; those are no longer read, so remove them with
-`rm <config-dir>/eks/eks-*`. `--eks-expiry` tunes the
-token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS accepts; default 14m20s).
-
-### Shell integration
-
-[`scripts/`](scripts/) has the same helpers for zsh, bash, fish and PowerShell. They switch a
-shell between aliases and EKS contexts and show both in the prompt. Each expects `aws-auth` on
-`PATH`.
-
-zsh:
-
-```sh
-wget -qO ~/.aws-auth.zsh https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.zsh
-cat >> ~/.zshrc <<'EOF'
-source ~/.aws-auth.zsh
-setopt prompt_subst
-RPS1='$(awsauth_status)$(kctx_status)'"$RPS1"
-EOF
-```
-
-bash:
-
-```sh
-wget -qO ~/.aws-auth.bash https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.bash
-cat >> ~/.bashrc <<'EOF'
-source ~/.aws-auth.bash
-PS1='$(awsauth_status)$(kctx_status) '"$PS1"
-EOF
-```
-
-fish loads anything in `conf.d` itself; add `awsauth_status` and `kctx_status` to your
-`fish_right_prompt` to show them:
-
-```fish
-wget -qO ~/.config/fish/conf.d/aws-auth.fish https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.fish
-```
-
-PowerShell; add `$(awsauth_status)$(kctx_status)` to your `prompt` function to show them:
-
-```powershell
-$path = Join-Path (Split-Path $PROFILE) 'aws-auth.ps1'
-Invoke-WebRequest https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.ps1 -OutFile $path
-Add-Content $PROFILE ". '$path'"
-```
-
-- `awsauth` picks an alias interactively; `awsauth prod` skips the picker and `awsauth -t prod`
-  refreshes the STS credentials. New credentials replace the old ones whole; if fetching them
-  fails, the shell keeps what it had. The alias is kept in `AWS_AUTH_ALIAS`.
-- `awsauth_clean` removes the credentials and the alias.
-- `awsauth_status` shows `(prod 1h42m)`: green with more than an hour left, yellow with more than
-  half an hour, red below that, and `expired` after. It counts down to
-  `AWS_AUTH_SESSION_EXPIRATION`, when the role credentials expire, and only changes when the
-  prompt is drawn.
-- `kctx` picks a context interactively; `kctx np` or `kctx np kube-system` skip the picker.
-  It points `KUBECONFIG` at `aws-auth eks context path`. A namespace given is taken as is;
-  without one, `kubectl config view` reads the context's saved namespace, or it is `default`. Redefining or refreshing the context
-  updates the file, so every shell on it follows.
-- `kctx_clean` leaves the context.
-- `kctx_status` only reads environment variables, so the prompt never calls kubectl.
-
-Each script asks `eval` for its own syntax with `--shell`, so it works with the binary of any
-platform, including bash in Git Bash on Windows. Colours outside zsh are plain ANSI escapes, which older Windows consoles may not render.
+`--eks-expiry` tunes the token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS
+accepts; default 14m20s).
 
 ### batch exec
 
@@ -277,7 +261,8 @@ reported on stderr, and the command fails if none resolved at all. `-d` adds pro
 logging.
 
 `-m`, `--output-mode` sets what reaches the terminal. Children's stdout stays on stdout and
-their stderr on stderr, and outside `raw` they get no stdin:
+their stderr on stderr, except in `json` mode, where both go into the line on stdout. Outside
+`raw` they get no stdin:
 
 | Mode | Shows |
 | --- | --- |
@@ -287,10 +272,23 @@ their stderr on stderr, and outside `raw` they get no stdin:
 | `raw` | Children share the terminal and its stdin, unprefixed; best with `-p 1` for interactive commands |
 | `none` | Nothing but aws-auth's own warnings |
 
+A `json` line looks like this:
+
+```json
+{"name":"111111111111","start":{"role":"AdminRole"},"end":{"status":"ok","exitCode":0},"stdout":"…","stderr":""}
+```
+
 `-D <dir>` also saves each account's output to `<account>-stdout.log` /
 `<account>-stderr.log`, with any mode but `raw`, and adds a line per account to
-`<dir>/results.jsonl`: `status` is `ok`, `failed`, `skipped` or `unresolved`, with `role`,
-`exitCode` or `error`, and the log file names where they apply.
+`<dir>/results.jsonl`:
+
+```json
+{"accountId":"111111111111","role":"AdminRole","status":"failed","exitCode":3,"stdout":"111111111111-stdout.log","stderr":"111111111111-stderr.log"}
+```
+
+`status` is `ok`, `failed`, `skipped` or `unresolved`. `role`, `exitCode`, `error` and the log
+file names appear where they apply. A `json` line's `end` takes the same `status`, `exitCode`
+and `error`.
 
 ```sh
 aws-auth batch exec -m tag -r ReadOnly -- aws s3 ls | grep my-bucket
@@ -314,62 +312,121 @@ so the same broken command cannot pass simply by being pointed at more of them.
 
 ### Output formats
 
-`alias list`, `sso list-accounts` and `sso list-account-roles` take `-o json|text`,
-`-H` to drop headers, and `-O` to omit columns. Column names are matched ignoring case
-and spaces, so `-O accountId`, `-O "Account Id"` and `-O accountid` are equivalent, and
-an unrecognised name is an error rather than being ignored.
+`alias list`, `eks context list`, `sso list-accounts` and `sso list-account-roles` take
+`-o json|text`, `-H` to drop headers, and `-O` to omit columns. Column names are matched
+ignoring case and spaces, so `-O accountId`, `-O "Account Id"` and `-O accountid` are
+equivalent, and an unrecognised name is an error rather than being ignored.
+
+## Shell integration
+
+[`scripts/`](scripts/) has the same helpers for zsh, bash, fish and PowerShell. They switch a
+shell between aliases and EKS contexts and show both in the prompt. Each expects `aws-auth` on
+`PATH`.
+
+zsh:
+
+```sh
+curl -fsSLo ~/.aws-auth.zsh https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.zsh
+cat >> ~/.zshrc <<'EOF'
+source ~/.aws-auth.zsh
+setopt prompt_subst
+RPS1='$(awsauth_status)$(kctx_status)'"$RPS1"
+EOF
+```
+
+bash:
+
+```sh
+curl -fsSLo ~/.aws-auth.bash https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.bash
+cat >> ~/.bashrc <<'EOF'
+source ~/.aws-auth.bash
+PS1='$(awsauth_status)$(kctx_status) '"$PS1"
+EOF
+```
+
+fish loads anything in `conf.d` itself; add `awsauth_status` and `kctx_status` to your
+`fish_right_prompt` to show them:
+
+```fish
+curl -fsSL --create-dirs -o ~/.config/fish/conf.d/aws-auth.fish https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.fish
+```
+
+PowerShell; add `$(awsauth_status)$(kctx_status)` to your `prompt` function to show them:
+
+```powershell
+$path = Join-Path (Split-Path $PROFILE) 'aws-auth.ps1'
+Invoke-WebRequest https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.ps1 -OutFile $path
+Add-Content $PROFILE ". '$path'"
+```
+
+- `awsauth` picks an alias interactively; `awsauth prod` skips the picker and `awsauth -t prod`
+  refreshes the STS credentials. New credentials replace the old ones whole; if fetching them
+  fails, the shell keeps what it had. The alias is kept in `AWS_AUTH_ALIAS`.
+- `awsauth_clean` removes the credentials and the alias.
+- `awsauth_status` shows `(prod 1h42m)`: green with more than an hour left, yellow with more than
+  half an hour, red below that, and `expired` after. It counts down to
+  `AWS_AUTH_SESSION_EXPIRATION`, when the role credentials expire, and only changes when the
+  prompt is drawn.
+- `kctx` picks a context interactively; `kctx np` or `kctx np kube-system` skip the picker.
+  It points `KUBECONFIG` at `aws-auth eks context path`. A namespace given is taken as is;
+  without one, `kubectl config view` reads the context's saved namespace, or it is `default`.
+  Redefining or refreshing the context updates the file, so every shell on it follows.
+- `kctx_clean` leaves the context.
+- `kctx_status` only reads environment variables, so the prompt never calls kubectl.
+
+Each script asks `eval` for its own syntax with `--shell`, so it works with the binary of any
+platform, including bash in Git Bash on Windows. Colours outside zsh are plain ANSI escapes,
+which older Windows consoles may not render.
 
 ## Configuration
 
-`config.json` in the config directory:
+`aws-auth init` sets up the config directory, `aws-auth init --update` changes the settings
+you pass and keeps the rest, and `aws-auth init --recreate` starts over.
 
-```json
-{
-  "startURL": "https://my-company.awsapps.com/start",
-  "ssoRegion": "eu-west-2",
-  "retryInterval": { "secs": 5, "nanos": 0 },
-  "createTokenRetryThreshold": 5,
-  "createTokenLockDecay": "PT2H",
-  "accountCacheTtl": "PT24H",
-  "noBrowser": false,
-  "cacheBackend": "file"
-}
-```
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--sso-start-url` | required for a new config | Your Identity Center portal URL |
+| `--sso-region` | required for a new config | The region Identity Center is hosted in |
+| `--retry-interval` | `5s` | How long to wait between polls while a device authorization is pending |
+| `--create-token-retry-threshold` | `5` | Consecutive failed authorizations before aws-auth locks (see [Rate limiting](#rate-limiting)); `0` disables locking |
+| `--create-token-lock-decay` | `2h` | How long a lock lasts; `0` keeps it until `aws-auth unlock` |
+| `--account-cache-ttl` | `24h` | How long listed accounts and roles are reused without asking AWS; `0` disables the cache |
+| `--no-browser` | off | Never try to open a browser (see [Headless hosts](#headless-hosts)); `--no-browser false` turns it back off |
+| `--cache-backend` | `keyring` | `keyring` or `file` (see [Keyring-protected cache](#keyring-protected-cache)) |
 
-Only `startURL` and `ssoRegion` are required, and they must be non-empty.
-`createTokenLockDecay` is an ISO 8601 duration such as `"PT2H"` (a friendly `"2h"` is
-accepted too) and may not be negative — use `"PT0S"` to keep a lock until `aws-auth
-unlock` clears it. `accountCacheTtl` is how long listed accounts and roles are reused
-without asking AWS, in the same format; `"PT0S"` disables that cache. A config still holding the older `[secs, nanos]` form is rewritten in
-the current one the next time it is loaded. An invalid value is rejected on load rather than silently ignored. Set
-any of them with `aws-auth init --update`, whose duration flags take values such as `30s`,
-`5m`, `3h` or `1d` (a plain number is seconds), for example:
+Durations take values such as `30s`, `5m`, `3h` or `1d`; a plain number is seconds.
 
 ```sh
-aws-auth init --update --retry-interval 10s --create-token-lock-decay 3h --no-browser true
-aws-auth init --update --cache-backend keyring
+aws-auth init --update --retry-interval 10s --create-token-lock-decay 3h
+aws-auth init --update --no-browser
 ```
 
-Alongside it live `aliases.json` (your aliases), `eks-contexts.json` (your EKS contexts), `cache.json` (the SSO session and
-cached role credentials, or `cache.sealed` with the keyring backend),
-`sso-directory.json` (listed accounts and roles, cleared by `aws-auth logout`),
-`aws-sso-create-token-lock.json`, and `eks/` (`tokens/` for the token cache, `contexts/` for context kubeconfigs, `exec/` for
-the kubeconfig of a running `eks exec`).
+The config directory holds:
+
+| Path | Contents |
+| --- | --- |
+| `config.json` | These settings |
+| `aliases.json` | Your aliases |
+| `eks-contexts.json` | Your EKS contexts |
+| `cache.json`, or `cache.sealed` with the keyring backend | The SSO session and cached role credentials |
+| `sso-directory.json` | Listed accounts and roles, cleared by `aws-auth logout` |
+| `aws-sso-create-token-lock.json` | The [rate-limiting](#rate-limiting) lock |
+| `eks/` | `tokens/` for the token cache, `contexts/` for context kubeconfigs, `exec/` for the kubeconfig of a running `eks exec` |
 
 ## Keyring-protected cache
 
-A new config from `aws-auth init` uses the keyring backend, which encrypts the SSO cache with a key held in the OS
-keyring — Keychain on macOS, Credential Manager on Windows, Secret Service on Linux. The
-cache is then written to `cache.sealed` and is unreadable without that key, so a copied
-or backed-up config directory leaks nothing. On macOS only the aws-auth binary that created
-the key can read it silently; a rebuilt or upgraded binary asks once. On Windows and Linux
-any process running as you can read it.
+A new config from `aws-auth init` uses the keyring backend, which encrypts the SSO cache
+with a key held in the OS keyring — Keychain on macOS, Credential Manager on Windows, Secret
+Service on Linux. The cache is then written to `cache.sealed` and is unreadable without that
+key, so a copied or backed-up config directory leaks nothing. On macOS only the aws-auth
+binary that created the key can read it silently; a rebuilt or upgraded binary asks once. On
+Windows and Linux any process running as you can read it.
 
 If the keyring cannot be reached — over SSH on macOS, or on Linux without a desktop
 session — `init` fails and other commands fail before signing in; pass
-`--cache-backend file` on such machines. A config without `cacheBackend`, such as one
-written before the keyring backend existed, uses the file. Move one over with
-`aws-auth init --update --cache-backend keyring`; switching backends means one fresh
+`--cache-backend file` on such machines. A config set up before the keyring backend
+existed keeps using the file; move it over with
+`aws-auth init --update --cache-backend keyring`. Switching backends means one fresh
 sign-in, and a `cache.json` left from the file backend can be deleted.
 
 ## Headless hosts
@@ -377,33 +434,32 @@ sign-in, and a `cache.json` left from the file backend can be deleted.
 Device authorization prints the user code and verification URL before trying to open a
 browser, and carries on if no browser can be opened — so on a machine without one you
 can authorize from elsewhere. In that case it polls for as long as the verification
-code is valid rather than the shorter interactive window. Set `"noBrowser": true` (or
-`aws-auth init --update --no-browser true`) to skip the attempt entirely.
+code is valid rather than the shorter interactive window. Run
+`aws-auth init --update --no-browser` to skip the attempt entirely.
 
 ## Rate limiting
 
 Repeatedly failing device authorizations can get your IP blocked by AWS, so aws-auth
-counts consecutive failures and refuses to try again once
-`createTokenRetryThreshold` is reached. The lock clears itself after
-`createTokenLockDecay`, or immediately with:
+counts consecutive failures and refuses to try again once the retry threshold (5 by
+default) is reached. The lock clears itself after the lock decay (2 hours by default), or
+immediately with:
 
 ```sh
 aws-auth unlock
 ```
 
-Set `createTokenRetryThreshold` to `0` to disable locking, or `createTokenLockDecay`
-to `0` to make locks permanent until unlocked by hand.
+`aws-auth init --update --create-token-retry-threshold 0` disables locking, and
+`--create-token-lock-decay 0` keeps locks until unlocked by hand.
 
 ## Notes on behaviour
 
 - **stdout carries only the payload.** Credentials, JSON and tables go to stdout;
   status messages, warnings and errors go to stderr. Capturing stdout is always safe.
 - **Exit codes.** `0` on success, `1` on failure, `2` for a command line error, and the
-  child's own status for `exec`.
+  child's own status for `exec` and `eks exec`.
 - **File permissions.** On Unix the config directory and `eks/` are created `0700`, and
   `cache.json`, `cache.sealed` and cached EKS tokens are written `0600` — they hold live
-  credentials.
-  Windows has no equivalent handling and inherits the directory's ACL.
+  credentials. Windows has no equivalent handling and inherits the directory's ACL.
 - **Cache writes are atomic**, so a concurrent reader never sees a half-written file.
 
 ## Development
@@ -414,7 +470,15 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Tests are unit tests inside each module and need no network or AWS account.
+Tests are unit tests inside each module and need no network or AWS account. The shell
+helpers have their own tests, which stub `aws-auth`:
+
+```sh
+zsh -f scripts/tests/test.zsh
+bash --norc scripts/tests/test.bash
+fish --no-config scripts/tests/test.fish
+pwsh -NoProfile -File scripts/tests/test.ps1
+```
 
 ## Licence
 
