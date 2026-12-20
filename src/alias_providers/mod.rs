@@ -34,7 +34,7 @@ pub mod json_alias_provider {
 
     use super::ProvideAliases;
     use crate::common::AssumeIdentifier;
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     use std::fs::File;
     use std::io;
     use std::path::PathBuf;
@@ -49,14 +49,14 @@ pub mod json_alias_provider {
     #[derive(Debug)]
     pub struct JsonAliasProvider {
         file_path: PathBuf,
-        aliases: HashMap<String, AccountRole>,
+        aliases: BTreeMap<String, AccountRole>,
     }
 
     impl JsonAliasProvider {
         pub fn new(file_path: PathBuf) -> Self {
             JsonAliasProvider {
                 file_path,
-                aliases: HashMap::new(),
+                aliases: BTreeMap::new(),
             }
         }
         fn save_aliases(&self) -> io::Result<()> {
@@ -74,7 +74,7 @@ pub mod json_alias_provider {
                 let reader = io::BufReader::new(file);
                 self.aliases = serde_json::from_reader::<
                     io::BufReader<File>,
-                    HashMap<String, AccountRole>,
+                    BTreeMap<String, AccountRole>,
                 >(reader)?;
             }
             Ok(())
