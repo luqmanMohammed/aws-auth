@@ -111,6 +111,23 @@ fn parse_duration(s: &str) -> Result<SignedDuration, String> {
         })
 }
 
+/// AWS's own partition patterns list the known prefixes, so they would reject a region launched
+/// after them; this checks only the shape every region shares, such as eu-west-2 or us-gov-west-1.
+fn parse_region(s: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> = s.split('-').collect();
+    let number = parts.pop().unwrap_or_default();
+    let words_valid = parts.len() >= 2
+        && parts
+            .iter()
+            .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()));
+    let number_valid = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    if words_valid && number_valid {
+        Ok(s.to_string())
+    } else {
+        Err("expected a region such as eu-west-2 or us-gov-west-1".to_string())
+    }
+}
+
 fn parse_eks_expiry(s: &str) -> Result<SignedDuration, String> {
     let expiry = parse_duration(s)?;
     if (SignedDuration::from_secs(1)..=SignedDuration::from_mins(15)).contains(&expiry) {
@@ -231,7 +248,7 @@ pub struct AssumeRoleArgs {
 
     /// AWS region to use for operations
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 }
 
@@ -267,7 +284,7 @@ pub enum Commands {
         sso_start_url: Option<String>,
 
         /// AWS region where the SSO service is hosted (e.g., us-east-1)
-        #[arg(long)]
+        #[arg(long, value_parser = parse_region)]
         sso_region: Option<String>,
 
         /// Interval between retry attempts, such as 5s or 1m (plain numbers are seconds)
@@ -448,7 +465,7 @@ pub struct EksTargetArgs {
 
     /// AWS region of the EKS cluster
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 
     #[command(flatten)]
@@ -778,7 +795,7 @@ pub struct BatchArgs {
 
     /// AWS region for operations
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value_t=String::from("eu-west-2"))]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
     pub region: String,
 
     /// Number of concurrent operations to perform (at least 1)
@@ -924,6 +941,65 @@ mod tests {
             "a month has no fixed length"
         );
         assert!(parse_duration("soon").is_err());
+    }
+
+    #[test]
+    fn regions_of_every_partition_are_accepted() {
+        for region in [
+            "eu-west-2",
+            "ap-southeast-7",
+            "mx-central-1",
+            "cn-north-1",
+            "us-gov-west-1",
+            "us-iso-east-1",
+            "us-isob-east-1",
+            "eu-isoe-west-1",
+            "us-isof-south-1",
+            "eusc-de-east-1",
+        ] {
+            assert_eq!(parse_region(region).as_deref(), Ok(region));
+        }
+    }
+
+    #[test]
+    fn malformed_regions_are_rejected() {
+        for region in [
+            "",
+            "eu-west2",
+            "euwest-2",
+            "eu-west-",
+            "eu--2",
+            "-eu-west-2",
+            "EU-WEST-2",
+            "eu-west-2 ",
+            "eu-west-2a",
+            "x'; touch oops; '",
+        ] {
+            assert!(parse_region(region).is_err(), "{region:?}");
+        }
+    }
+
+    #[test]
+    fn every_region_flag_is_validated() {
+        let rejects = |args: &[&str]| {
+            let err = Cli::try_parse_from(args)
+                .err()
+                .unwrap_or_else(|| panic!("{args:?} should be rejected"));
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{args:?}"
+            );
+        };
+
+        rejects(&["aws-auth", "eval", "-A", "np", "-R", "eu-west2"]);
+        rejects(&["aws-auth", "init", "--sso-region", "eu-west2"]);
+        rejects(&[
+            "aws-auth", "eks", "token", "-A", "np", "-c", "main", "-R", "eu-west2",
+        ]);
+        rejects(&[
+            "aws-auth", "batch", "exec", "-r", "admin", "-R", "eu-west2", "--", "true",
+        ]);
     }
 
     #[test]
