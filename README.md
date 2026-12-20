@@ -88,6 +88,10 @@ aws-auth eval -A prod --output json      # machine readable
 Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`,
 `AWS_DEFAULT_REGION` and `AWS_AUTH_SESSION_EXPIRATION`.
 
+The syntax follows the platform: `sh` (`export`) on macOS and Linux, `powershell` (`$env:`) on
+Windows. `--shell` picks the other one, such as `--shell sh` for Git Bash on Windows or
+`--shell powershell` for pwsh on Linux. fish reads the `sh` syntax.
+
 ### exec
 
 ```sh

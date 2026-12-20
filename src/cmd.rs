@@ -85,6 +85,22 @@ impl std::fmt::Display for EvalOutputFormat {
     }
 }
 
+/// Shell syntax of the eval output format
+#[derive(clap::ValueEnum, Clone, Debug, PartialEq, Eq)]
+pub enum EvalShell {
+    /// export NAME='value', read by sh, bash, zsh and fish
+    Sh,
+    /// $env:NAME="value", read by PowerShell
+    Powershell,
+}
+
+impl EvalShell {
+    #[cfg(windows)]
+    pub const NATIVE: EvalShell = EvalShell::Powershell;
+    #[cfg(not(windows))]
+    pub const NATIVE: EvalShell = EvalShell::Sh;
+}
+
 fn validate_account_id(s: &str) -> Result<String, String> {
     if s.len() != 12 {
         return Err(format!(
@@ -415,6 +431,10 @@ pub enum CoreCommands {
         /// Output format
         #[arg(long, short=ARG_SHORT_OUTPUT, default_value_t=EvalOutputFormat::Eval)]
         output: EvalOutputFormat,
+
+        /// Shell syntax of the eval output format, ignored with --output json
+        #[arg(long, value_enum, default_value_t = EvalShell::NATIVE)]
+        shell: EvalShell,
     },
 
     /// Execute a command with AWS credentials
@@ -1077,6 +1097,27 @@ mod tests {
                 .unwrap_or_else(|| panic!("--select with {formatting:?} should be rejected"));
             assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
         }
+    }
+
+    #[test]
+    fn the_eval_shell_defaults_to_the_platform_and_can_be_chosen() {
+        let shell = |args: &[&str]| {
+            let cli = Cli::try_parse_from(["aws-auth", "eval", "-A", "np"].iter().chain(args))
+                .expect("eval should parse");
+            let Commands::Core(CoreCommands::Eval { shell, .. }) = cli.command else {
+                panic!("expected eval");
+            };
+            shell
+        };
+
+        assert_eq!(shell(&[]), EvalShell::NATIVE);
+        assert_eq!(shell(&["--shell", "sh"]), EvalShell::Sh);
+        assert_eq!(shell(&["--shell", "powershell"]), EvalShell::Powershell);
+        assert_eq!(
+            shell(&["-o", "json", "--shell", "sh"]),
+            EvalShell::Sh,
+            "ignored with json rather than rejected"
+        );
     }
 
     fn parse_eks(args: &[&str]) -> Result<Cli, clap::Error> {

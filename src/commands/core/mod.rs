@@ -47,12 +47,13 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
     )?;
 
     match command {
-        CoreCommands::Eval { output, .. } => {
+        CoreCommands::Eval { output, shell, .. } => {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
                     region: Region::new(assume_args.region.clone()),
                     output,
+                    shell,
                 },
             );
         }
