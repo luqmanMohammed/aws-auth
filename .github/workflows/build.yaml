@@ -171,10 +171,17 @@ jobs:
         with:
           path: artifacts/
 
+      # Read by scripts/install.sh and install.ps1.
+      - name: Write checksums
+        run: |
+          mkdir dist
+          mv artifacts/build-*/* dist/
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3.0.5
         with:
-          files: |
-            artifacts/build-*/*.tar.gz
-            artifacts/build-*/*.zip
+          files: dist/*
           generate_release_notes: true

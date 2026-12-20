@@ -10,7 +10,24 @@ Identity Center session duration requires and not once per command.
 
 ## Install
 
-Download a build from the [releases page](../../releases). Artifacts are published for
+Linux and macOS, into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/install.sh | sh
+```
+
+Windows, into `%LOCALAPPDATA%\Programs\aws-auth`, which it adds to your user `PATH`:
+
+```powershell
+irm https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/install.ps1 | iex
+```
+
+Run the same command again to update; it does nothing if the latest release is already
+installed. To pin a release or pick the directory, pass `sh -s -- --version v0.7.0 --dir
+/usr/local/bin`, or on Windows `& ([scriptblock]::Create((irm <url>))) -Version v0.7.0
+-InstallDir C:\tools`. Each download is checked against the release's `SHA256SUMS`.
+
+Or download a build from the [releases page](../../releases). Artifacts are published for
 Linux x64 and arm64 (statically linked against musl), macOS arm64, and Windows x64.
 
 To build from source you need Rust 1.88 or later:
