@@ -198,7 +198,7 @@ mod tests {
         );
         let line = result_of(&dir);
         assert_eq!(line["status"], "failed");
-        assert_eq!(line["exit_code"], 3);
+        assert_eq!(line["exitCode"], 3);
         assert_eq!(line["role"], "AdminRole");
         assert_eq!(line["stdout"], "111111111111-stdout.log");
     }
@@ -216,7 +216,7 @@ mod tests {
         let line = result_of(&dir);
         assert_eq!(line["status"], "failed");
         assert!(line["error"].is_string(), "{line}");
-        assert!(line.get("exit_code").is_none(), "{line}");
+        assert!(line.get("exitCode").is_none(), "{line}");
     }
 
     #[test]

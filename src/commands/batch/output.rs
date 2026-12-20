@@ -27,6 +27,7 @@ pub struct AccountStart {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AccountEnd {
     pub status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +124,7 @@ pub enum ChildStdio {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ResultLine<'a> {
     account_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,14 +262,14 @@ mod tests {
             results_of(&dir),
             vec![
                 serde_json::json!({
-                    "account_id": "111111111111",
+                    "accountId": "111111111111",
                     "role": "AdminRole",
                     "status": "failed",
-                    "exit_code": 3,
+                    "exitCode": 3,
                     "stdout": "111111111111-stdout.log",
                     "stderr": "111111111111-stderr.log",
                 }),
-                serde_json::json!({"account_id": "222222222222", "status": "unresolved"}),
+                serde_json::json!({"accountId": "222222222222", "status": "unresolved"}),
             ]
         );
     }

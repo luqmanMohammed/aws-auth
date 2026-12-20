@@ -273,7 +273,7 @@ their stderr on stderr, and outside `raw` they get no stdin:
 `-D <dir>` also saves each account's output to `<account>-stdout.log` /
 `<account>-stderr.log`, with any mode but `raw`, and adds a line per account to
 `<dir>/results.jsonl`: `status` is `ok`, `failed`, `skipped` or `unresolved`, with `role`,
-`exit_code` or `error`, and the log file names where they apply.
+`exitCode` or `error`, and the log file names where they apply.
 
 ```sh
 aws-auth batch exec -m tag -r ReadOnly -- aws s3 ls | grep my-bucket
