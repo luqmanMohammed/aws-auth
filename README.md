@@ -41,6 +41,7 @@ eval "$(aws-auth eval -a 111111111111 -r AdminRole)"
 # save some typing
 aws-auth alias set prod -a 111111111111 -r AdminRole
 aws-auth exec -A prod -- aws s3 ls
+aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interactively
 ```
 
 ## Commands

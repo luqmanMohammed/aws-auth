@@ -695,6 +695,16 @@ pub enum Alias {
         /// Optional formatting arguments for the output
         #[clap(flatten)]
         formatting: FormatArgs,
+
+        /// Pick an alias interactively and print only its name
+        /// The picker is drawn on the terminal through stderr
+        #[arg(
+            short = ARG_SHORT_SELECT,
+            long,
+            conflicts_with_all = ["output", "no_headers", "omit_fields"],
+            default_value_t = false
+        )]
+        select: bool,
     },
 }
 
@@ -968,6 +978,29 @@ mod tests {
         assert!(parse(&["-m", "raw"]).is_ok());
         assert!(parse(&["-m", "none", "-D", "out"]).is_ok());
         assert!(parse(&["-D", "out"]).is_ok(), "the default mode is group");
+    }
+
+    #[test]
+    fn alias_list_selects_with_the_same_short_flag_as_eks_contexts() {
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(["aws-auth", "alias", "list"].iter().chain(args));
+
+        let cli = parse(&["-s"]).expect("-s should parse");
+        let Commands::Alias {
+            subcommand: Alias::List { select, .. },
+        } = cli.command
+        else {
+            panic!("expected alias list");
+        };
+        assert!(select);
+
+        for formatting in [&["-o", "json"][..], &["-H"], &["-O", "role"]] {
+            let args: Vec<&str> = ["--select"].iter().chain(formatting).copied().collect();
+            let err = parse(&args)
+                .err()
+                .unwrap_or_else(|| panic!("--select with {formatting:?} should be rejected"));
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
     }
 
     fn parse_eks(args: &[&str]) -> Result<Cli, clap::Error> {

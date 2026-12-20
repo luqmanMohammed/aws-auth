@@ -3,7 +3,7 @@ use crate::cmd::Alias;
 use crate::utils::formatters;
 use crate::utils::formatters::TabularFormatter;
 use crate::utils::formatters::text::TextFormatter;
-use crate::utils::{self, formatters::json::JsonFormatter};
+use crate::utils::{self, formatters::json::JsonFormatter, select};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -17,6 +17,31 @@ pub enum Error {
     UnknownOmitFields(String),
     #[error("Error formating aliases list using json output: {0}")]
     JsonFormatter(#[from] serde_json::Error),
+    #[error("No aliases set, add one with aws-auth alias set")]
+    NoAliases,
+    #[error("Error selecting alias: {0}")]
+    Select(#[from] select::Error),
+    #[error("No alias selected")]
+    NothingSelected,
+}
+
+fn select_alias<'a>(aliases: &[[&'a str; 3]]) -> Result<&'a str, Error> {
+    if aliases.is_empty() {
+        return Err(Error::NoAliases);
+    }
+    let width = aliases
+        .iter()
+        .map(|[alias, ..]| alias.len())
+        .max()
+        .unwrap_or(0);
+    let rows: Vec<String> = aliases
+        .iter()
+        .map(|[alias, account, role]| format!("{alias:<width$}  {account}/{role}"))
+        .collect();
+
+    select::fuzzy_select("Alias", &rows)?
+        .map(|index| aliases[index][0])
+        .ok_or(Error::NothingSelected)
 }
 
 pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
@@ -42,10 +67,18 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
             let mut alias_provider = build_alias_provider_and_load(&config_dir)?;
             alias_provider.unset_alias(&alias)?;
         }
-        Alias::List { config, formatting } => {
+        Alias::List {
+            config,
+            formatting,
+            select,
+        } => {
             let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let alias_provider = build_alias_provider_and_load(&config_dir)?;
             let aliases: Vec<[&str; 3]> = alias_provider.list_aliases()?;
+            if select {
+                println!("{}", select_alias(&aliases)?);
+                return Ok(());
+            }
             let omit_fields: Vec<&str> =
                 formatting.omit_fields.iter().map(|v| v.as_str()).collect();
             let unknown = formatters::unknown_fields(&["alias", "accountId", "role"], &omit_fields);
@@ -70,4 +103,14 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_from_no_aliases_says_how_to_add_one() {
+        assert!(matches!(select_alias(&[]), Err(Error::NoAliases)));
+    }
 }
