@@ -82,7 +82,7 @@ there. `init` configures a machine once and is long-only apart from `-C`.
 
 ```sh
 eval "$(aws-auth eval -A prod)"          # export AWS_… (PowerShell $env:… on Windows)
-aws-auth eval -A prod --output json      # machine readable
+aws-auth eval -A prod --output json      # credential_process JSON
 ```
 
 Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`,
@@ -91,6 +91,22 @@ Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REG
 The syntax follows the platform: `sh` (`export`) on macOS and Linux, `powershell` (`$env:`) on
 Windows. `--shell` picks the other one, such as `--shell sh` for Git Bash on Windows or
 `--shell powershell` for pwsh on Linux. fish reads the `sh` syntax.
+
+`--output json` prints the
+[`credential_process`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html)
+format (`Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`,
+`AccountId`) plus `Region`, which SDKs ignore. So any AWS SDK or the AWS CLI can get
+credentials from aws-auth directly:
+
+```ini
+# ~/.aws/config
+[profile prod]
+credential_process = aws-auth eval -A prod --output json
+region = eu-west-2
+```
+
+The SDK runs the command without a terminal, so sign in to SSO from a shell first if the
+session has expired.
 
 ### exec
 

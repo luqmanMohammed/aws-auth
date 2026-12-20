@@ -52,6 +52,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
                 credentials,
                 ExecEvalInputs {
                     region: Region::new(assume_args.region.clone()),
+                    account: assume_identity.account,
                     output,
                     shell,
                 },

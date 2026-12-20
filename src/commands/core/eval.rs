@@ -4,25 +4,56 @@ use jiff::Timestamp;
 
 use aws_sdk_ssooidc::config::Credentials;
 
+use serde::Serialize;
+
 use crate::cmd::{EvalOutputFormat, EvalShell};
 
 pub struct ExecEvalInputs<'a> {
     pub region: Region,
+    pub account: &'a str,
     pub output: &'a EvalOutputFormat,
     pub shell: &'a EvalShell,
+}
+
+/// The shape AWS SDKs read from a `credential_process`, so `aws-auth eval -o json` can be one.
+/// Region is not part of it; SDKs ignore keys they do not know.
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct CredentialProcess<'a> {
+    version: u8,
+    access_key_id: &'a str,
+    secret_access_key: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expiration: Option<String>,
+    account_id: &'a str,
+    region: &'a str,
+}
+
+impl<'a> CredentialProcess<'a> {
+    fn new(credentials: &'a Credentials, region: &'a Region, account_id: &'a str) -> Self {
+        Self {
+            version: 1,
+            access_key_id: credentials.access_key_id(),
+            secret_access_key: credentials.secret_access_key(),
+            session_token: credentials.session_token(),
+            expiration: expiration(credentials),
+            account_id,
+            region: region.as_ref(),
+        }
+    }
 }
 
 pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
     match exec_inputs.output {
         EvalOutputFormat::Json => {
-            let output = serde_json::json!({
-                "access_key_id": credentials.access_key_id(),
-                "secret_access_key": credentials.secret_access_key(),
-                "region": exec_inputs.region.to_string(),
-                "session_token": credentials.session_token(),
-                "expiration": expiration(&credentials)
-            });
-            println!("{}", output)
+            let output =
+                CredentialProcess::new(&credentials, &exec_inputs.region, exec_inputs.account);
+            println!(
+                "{}",
+                serde_json::to_string(&output).expect("strings and a number always serialize")
+            )
         }
         EvalOutputFormat::Eval => print!(
             "{}",
@@ -88,6 +119,47 @@ mod tests {
             expiration(&credentials).as_deref(),
             Some("2027-01-15T08:00:00Z")
         );
+    }
+
+    #[test]
+    fn json_is_in_the_credential_process_shape() {
+        let region = Region::new("eu-west-2");
+
+        let credentials = credentials(Some("token"));
+
+        assert_eq!(
+            serde_json::to_value(CredentialProcess::new(
+                &credentials,
+                &region,
+                "111111111111"
+            ))
+            .unwrap(),
+            serde_json::json!({
+                "Version": 1,
+                "AccessKeyId": "id",
+                "SecretAccessKey": "secret",
+                "SessionToken": "token",
+                "Expiration": "2027-01-15T08:00:00Z",
+                "AccountId": "111111111111",
+                "Region": "eu-west-2",
+            })
+        );
+    }
+
+    #[test]
+    fn json_leaves_out_a_missing_session_token() {
+        let region = Region::new("eu-west-2");
+
+        let credentials = credentials(None);
+
+        let json = serde_json::to_value(CredentialProcess::new(
+            &credentials,
+            &region,
+            "111111111111",
+        ))
+        .unwrap();
+
+        assert!(json.get("SessionToken").is_none(), "{json}");
     }
 
     #[test]

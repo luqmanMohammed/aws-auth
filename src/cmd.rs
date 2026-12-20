@@ -70,7 +70,7 @@ impl std::fmt::Display for OutputFormat {
 /// Defines output format options for eval command results
 #[derive(clap::ValueEnum, Clone, Debug)]
 pub enum EvalOutputFormat {
-    /// JSON formatted output for programmatic consumption
+    /// JSON in the credential_process format, plus Region
     Json,
     /// Plain text formatted output for shell readability
     Eval,
