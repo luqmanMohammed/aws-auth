@@ -180,22 +180,65 @@ Before 0.7 they sat directly in `eks/`; those are no longer read, so remove them
 `rm <config-dir>/eks/eks-*`. `--eks-expiry` tunes the
 token lifetime, such as `5m` or `10m` (1s to 15m, the longest EKS accepts; default 14m20s).
 
-#### Shell integration (zsh)
+### Shell integration
 
-[`scripts/aws-auth-eks.zsh`](scripts/aws-auth-eks.zsh) switches a shell between contexts:
+[`scripts/`](scripts/) has the same helpers for zsh, bash, fish and PowerShell. They switch a
+shell between aliases and EKS contexts and show both in the prompt. Each expects `aws-auth` on
+`PATH`.
+
+zsh:
 
 ```sh
-source /path/to/aws-auth/scripts/aws-auth-eks.zsh
+wget -qO ~/.aws-auth.zsh https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.zsh
+cat >> ~/.zshrc <<'EOF'
+source ~/.aws-auth.zsh
 setopt prompt_subst
-RPS1='$(kctx_status)'"$RPS1"     # shows [context|namespace]
+RPS1='$(awsauth_status)$(kctx_status)'"$RPS1"
+EOF
 ```
 
+bash:
+
+```sh
+wget -qO ~/.aws-auth.bash https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.bash
+cat >> ~/.bashrc <<'EOF'
+source ~/.aws-auth.bash
+PS1='$(awsauth_status)$(kctx_status) '"$PS1"
+EOF
+```
+
+fish loads anything in `conf.d` itself; add `awsauth_status` and `kctx_status` to your
+`fish_right_prompt` to show them:
+
+```fish
+wget -qO ~/.config/fish/conf.d/aws-auth.fish https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.fish
+```
+
+PowerShell; add `$(awsauth_status)$(kctx_status)` to your `prompt` function to show them:
+
+```powershell
+$path = Join-Path (Split-Path $PROFILE) 'aws-auth.ps1'
+Invoke-WebRequest https://raw.githubusercontent.com/luqmanMohammed/aws-auth/main/scripts/aws-auth.ps1 -OutFile $path
+Add-Content $PROFILE ". '$path'"
+```
+
+- `awsauth` picks an alias interactively; `awsauth prod` skips the picker and `awsauth -t prod`
+  refreshes the STS credentials. New credentials replace the old ones whole; if fetching them
+  fails, the shell keeps what it had. The alias is kept in `AWS_AUTH_ALIAS`.
+- `awsauth_clean` removes the credentials and the alias.
+- `awsauth_status` shows `(prod 1h42m)`: green with more than an hour left, yellow with more than
+  half an hour, red below that, and `expired` after. It counts down to
+  `AWS_AUTH_SESSION_EXPIRATION`, when the role credentials expire, and only changes when the
+  prompt is drawn.
 - `kctx` picks a context interactively; `kctx np` or `kctx np kube-system` skip the picker.
   It points `KUBECONFIG` at `aws-auth eks context path`. A namespace given is taken as is;
   without one, `kubectl config view` reads the context's saved namespace, or it is `default`. Redefining or refreshing the context
   updates the file, so every shell on it follows.
 - `kctx_clean` leaves the context.
 - `kctx_status` only reads environment variables, so the prompt never calls kubectl.
+
+Each script asks `eval` for its own syntax with `--shell`, so it works with the binary of any
+platform, including bash in Git Bash on Windows. Colours outside zsh are plain ANSI escapes, which older Windows consoles may not render.
 
 ### batch exec
 
