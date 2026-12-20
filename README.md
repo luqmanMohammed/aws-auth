@@ -86,7 +86,7 @@ aws-auth eval -A prod --output json      # machine readable
 ```
 
 Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`,
-`AWS_DEFAULT_REGION` and `AWS_SSO_SESSION_EXPIRATION`.
+`AWS_DEFAULT_REGION` and `AWS_AUTH_SESSION_EXPIRATION`.
 
 ### exec
 

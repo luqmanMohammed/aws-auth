@@ -46,7 +46,7 @@ pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
                 exec_inputs.region
             );
             if let Some(expiry) = expiration(&credentials) {
-                println!("{prefix}AWS_SSO_SESSION_EXPIRATION={quote}{expiry}{quote}");
+                println!("{prefix}AWS_AUTH_SESSION_EXPIRATION={quote}{expiry}{quote}");
             }
         }
     }
