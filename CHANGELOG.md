@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.7.0...v0.8.0) - 2026-12-20
+
+### Added
+
+- add install and update scripts with SHA256SUMS on releases
+- [**breaking**] use camelCase keys in batch exec json output
+- add awsauth and kctx shell helpers for zsh, bash, fish and powershell
+- [**breaking**] print eval json in the credential_process format
+- add eval --shell to choose sh or powershell syntax
+- [**breaking**] rename AWS_SSO_SESSION_EXPIRATION to AWS_AUTH_SESSION_EXPIRATION
+- validate region flags
+- add alias list --select to pick an alias interactively
+- keep aliases sorted by name
+
+### Changed
+
+- share the fuzzy picker between commands
+
+### Documentation
+
+- rework README around init flags, split eks by subcommand, fix stale examples
+
 ## [0.7.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.6.2...v0.7.0) - 2026-12-18
 
 ### Added
