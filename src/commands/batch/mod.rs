@@ -4,12 +4,11 @@ mod output;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
-use crate::utils::worker::{JobError, ThreadPool};
+use crate::utils::parallel::{JobError, run_parallel};
 use aws_sdk_ssooidc::config::Credentials;
 use exec::ExecJob;
 use output::{AccountEnd, BatchOutput, Status};
 use regex::Regex;
-use std::sync::Arc;
 
 use crate::{
     alias_providers::{self, AliasProviderError, ProvideAliases},
@@ -78,7 +77,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
         } => {
             exec::ExecJob::validate(arguments)
                 .map_err(|err| Error::ValidationFailed(err.to_string()))?;
-            Arc::new(BatchOutput::new(output_mode, output_dir.clone()).map_err(Error::OutputDir)?)
+            BatchOutput::new(output_mode, output_dir.clone()).map_err(Error::OutputDir)?
         }
     };
 
@@ -239,36 +238,32 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             batch: batch_args,
             ..
         } => {
-            let arguments: Arc<[String]> = Arc::from(arguments.into_boxed_slice());
             let _ = &arguments
                 .first()
                 .ok_or(Error::MissingRequiredArg("Missing program".to_string()))?;
-            let worker_pool: ThreadPool<ExecJob> =
-                ThreadPool::new(batch_args.parallel, batch_args.debug, fail_fast);
-            let region = Arc::new(batch_args.region);
-            let roles: HashMap<String, String> = credentials_map
+            let jobs: Vec<_> = credentials_map
                 .iter()
-                .map(|(account_id, (role, _))| (account_id.clone(), role.clone()))
-                .collect();
-            for (account_id, (role, credentials)) in credentials_map {
-                worker_pool.execute(ExecJob {
+                .map(|(account_id, (role, credentials))| ExecJob {
                     account_id,
                     role,
-                    arguments: arguments.clone(),
+                    arguments: &arguments,
                     credentials,
-                    region: region.clone(),
-                    output: output.clone(),
-                });
-            }
+                    region: &batch_args.region,
+                    output: &output,
+                })
+                .collect();
 
-            let results = worker_pool.wait();
+            let results = run_parallel(batch_args.parallel, fail_fast, jobs);
+
             elog!(batch_args.debug, "{results:?}");
 
             let total = results.len();
             let mut failed = 0;
             let mut skipped = 0;
             for job in &results {
-                let role = roles.get(&job.job_id).map(String::as_str);
+                let role = credentials_map
+                    .get(job.job_id)
+                    .map(|(role, _)| role.as_str());
                 // A job that ran recorded itself; these never got that far.
                 let unrecorded = match &job.result {
                     Ok(_) => None,
@@ -285,7 +280,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 };
                 if let Some(end) = unrecorded {
                     output
-                        .record(&job.job_id, role, &end, None)
+                        .record(job.job_id, role, &end, None)
                         .map_err(Error::Results)?;
                 }
             }

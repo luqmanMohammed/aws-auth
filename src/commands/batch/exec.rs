@@ -1,11 +1,10 @@
 use aws_sdk_ssooidc::config::Credentials;
 use std::io::{self, Write};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
 
 use super::output::{AccountEnd, AccountMeta, AccountStart, BatchOutput, ChildStdio};
+use crate::utils::parallel::Job;
 use crate::utils::stdmux::{LogPaths, Mux};
-use crate::utils::worker::Job;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -30,16 +29,16 @@ fn outcome(run: io::Result<ExitStatus>) -> Result<(), Error> {
     }
 }
 
-pub struct ExecJob {
-    pub account_id: String,
-    pub role: String,
-    pub credentials: Credentials,
-    pub region: Arc<String>,
-    pub arguments: Arc<[String]>,
-    pub output: Arc<BatchOutput>,
+pub struct ExecJob<'a> {
+    pub account_id: &'a str,
+    pub role: &'a str,
+    pub credentials: &'a Credentials,
+    pub region: &'a str,
+    pub arguments: &'a [String],
+    pub output: &'a BatchOutput,
 }
 
-impl std::fmt::Debug for ExecJob {
+impl std::fmt::Debug for ExecJob<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecJob")
             .field("account_id", &self.account_id)
@@ -48,11 +47,7 @@ impl std::fmt::Debug for ExecJob {
     }
 }
 
-impl std::panic::UnwindSafe for ExecJob {}
-
-impl std::panic::RefUnwindSafe for ExecJob {}
-
-impl ExecJob {
+impl ExecJob<'_> {
     pub fn validate(arguments: &[String]) -> Result<(), Error> {
         let _ = arguments.first().ok_or(Error::MissingProgram)?;
         Ok(())
@@ -62,9 +57,8 @@ impl ExecJob {
         let program = self.arguments.first().ok_or(Error::MissingProgram)?;
         let mut command = Command::new(program);
         command.args(&self.arguments[1..]);
-
-        command.env("AWS_ACCOUNT_ID", &self.account_id);
-        command.env("AWS_REGION", self.region.as_str());
+        command.env("AWS_ACCOUNT_ID", self.account_id);
+        command.env("AWS_REGION", self.region);
         command.env("AWS_ACCESS_KEY_ID", self.credentials.access_key_id());
         command.env(
             "AWS_SECRET_ACCESS_KEY",
@@ -84,9 +78,9 @@ impl ExecJob {
     ) -> (AccountEnd, Option<LogPaths>, Result<(), Error>) {
         command.stdin(Stdio::null());
         let start = AccountStart {
-            role: self.role.clone(),
+            role: self.role.to_owned(),
         };
-        let capture = match mux.capture_process(&self.account_id, start) {
+        let capture = match mux.capture_process(self.account_id, start) {
             Ok(capture) => capture,
             Err(err) => return (AccountEnd::failed(&err), None, Err(Error::Io(err))),
         };
@@ -113,11 +107,12 @@ impl ExecJob {
     }
 }
 
-impl Job for ExecJob {
+impl<'a> Job for ExecJob<'a> {
     type Error = Error;
     type Output = ();
+    type Id = &'a str;
 
-    fn get_job_id(&self) -> &str {
+    fn id(&self) -> &&'a str {
         &self.account_id
     }
 
@@ -126,8 +121,8 @@ impl Job for ExecJob {
             Ok(command) => command,
             Err(err) => {
                 let recorded = self.output.record(
-                    &self.account_id,
-                    Some(&self.role),
+                    self.account_id,
+                    Some(self.role),
                     &AccountEnd::failed(&err),
                     None,
                 );
@@ -144,7 +139,7 @@ impl Job for ExecJob {
         };
         let recorded = self
             .output
-            .record(&self.account_id, Some(&self.role), &end, logs.as_ref());
+            .record(self.account_id, Some(self.role), &end, logs.as_ref());
         result.and(recorded.map_err(Error::Results))
     }
 }
@@ -156,15 +151,23 @@ mod tests {
     use crate::cmd::OutputMode;
     use crate::utils::test_support::TempDir;
     use std::fs;
+    use std::sync::LazyLock;
 
-    fn job(output: BatchOutput, script: &str) -> ExecJob {
+    static CREDENTIALS: LazyLock<Credentials> =
+        LazyLock::new(|| Credentials::new("AKID", "SECRET", None, None, "test"));
+
+    fn sh(script: &str) -> Vec<String> {
+        vec!["sh".into(), "-c".into(), script.into()]
+    }
+
+    fn job<'a>(output: &'a BatchOutput, arguments: &'a [String]) -> ExecJob<'a> {
         ExecJob {
-            account_id: "111111111111".to_string(),
-            role: "AdminRole".to_string(),
-            credentials: Credentials::new("AKID", "SECRET", None, None, "test"),
-            region: Arc::new("eu-west-2".to_string()),
-            arguments: Arc::from(vec!["sh".into(), "-c".into(), script.into()]),
-            output: Arc::new(output),
+            account_id: "111111111111",
+            role: "AdminRole",
+            credentials: &CREDENTIALS,
+            region: "eu-west-2",
+            arguments,
+            output,
         }
     }
 
@@ -182,7 +185,7 @@ mod tests {
         let dir = TempDir::new("batch-exec-failing");
         let output = BatchOutput::new(&OutputMode::None, Some(dir.path().to_path_buf())).unwrap();
 
-        let result = job(output, "echo out; echo err >&2; exit 3").execute();
+        let result = job(&output, &sh("echo out; echo err >&2; exit 3")).execute();
 
         assert!(
             matches!(result, Err(Error::ExecutionFailed(3))),
@@ -207,10 +210,9 @@ mod tests {
     fn a_command_that_cannot_start_is_recorded_as_failed() {
         let dir = TempDir::new("batch-exec-spawn");
         let output = BatchOutput::new(&OutputMode::None, Some(dir.path().to_path_buf())).unwrap();
-        let mut job = job(output, "");
-        job.arguments = Arc::from(vec!["aws-auth-no-such-program".to_string()]);
+        let arguments = ["aws-auth-no-such-program".to_string()];
 
-        let result = job.execute();
+        let result = job(&output, &arguments).execute();
 
         assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
         let line = result_of(&dir);
@@ -224,7 +226,7 @@ mod tests {
         let dir = TempDir::new("batch-exec-stdin");
         let output = BatchOutput::new(&OutputMode::None, Some(dir.path().to_path_buf())).unwrap();
 
-        job(output, "cat")
+        job(&output, &sh("cat"))
             .execute()
             .expect("cat of /dev/null ends at once");
 
