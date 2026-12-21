@@ -1,3 +1,4 @@
+use crate::common::StartUrl;
 use aws_sdk_ssooidc::config::Credentials;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ impl From<CredentialsWrapper> for Credentials {
 
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct ClientInformation {
-    pub start_url: Option<String>,
+    pub start_url: Option<StartUrl>,
     pub client_secret_expires_at: Option<Timestamp>,
     pub access_token_expires_at: Option<Timestamp>,
     pub client_id: Option<String>,

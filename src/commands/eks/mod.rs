@@ -13,8 +13,8 @@ use crate::alias_providers::build_alias_provider;
 use crate::aws::eks::{EksApi, EksSdkAdapter};
 use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
 use crate::cmd::{Eks, EksTargetArgs, RoleSessionArgs};
+use crate::common::ClusterName;
 use crate::utils::{private_fs, process, resolve_assume_identifier, resolve_config_dir};
-use aws_config::Region;
 use aws_sdk_eks::operation::describe_cluster::{DescribeClusterError, DescribeClusterInput};
 use aws_sdk_ssooidc::config::Credentials;
 use aws_smithy_runtime_api::client::result::SdkError;
@@ -153,8 +153,8 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
                 .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             Ok(ResolvedTarget::Direct {
                 cluster: Cluster {
-                    account: identity.account.to_string(),
-                    role: identity.role.to_string(),
+                    account: identity.account.clone(),
+                    role: identity.role.clone(),
                     region: args.region.clone(),
                     name: cluster.clone(),
                 },
@@ -189,11 +189,11 @@ fn assume_role(
     )?)
 }
 
-fn describe_endpoint(api: &impl EksApi, cluster: &str) -> Result<ClusterEndpoint, Error> {
+fn describe_endpoint(api: &impl EksApi, cluster: &ClusterName) -> Result<ClusterEndpoint, Error> {
     let output = api
         .describe_cluster(
             DescribeClusterInput::builder()
-                .name(cluster)
+                .name(cluster.as_str())
                 .build()
                 .expect("SDK input builders check no fields, so building cannot fail"),
         )
@@ -226,8 +226,7 @@ where
     let (kubeconfig_name, endpoint) = match resolved {
         ResolvedTarget::Context { name, saved, .. } => (name.as_str(), saved.endpoint.clone()),
         ResolvedTarget::Direct { .. } => {
-            let region = Region::new(cluster.region.clone());
-            let api = EksSdkAdapter::new(region, credential_resolver()?);
+            let api = EksSdkAdapter::new(cluster.region.to_sdk(), credential_resolver()?);
             (
                 cluster.name.as_str(),
                 describe_endpoint(&api, &cluster.name)?,
@@ -375,10 +374,10 @@ mod tests {
 
     fn cluster() -> Cluster {
         Cluster {
-            account: "111111111111".to_string(),
-            role: "Admin".to_string(),
-            region: "eu-west-2".to_string(),
-            name: "np-london".to_string(),
+            account: "111111111111".parse().unwrap(),
+            role: "Admin".parse().unwrap(),
+            region: "eu-west-2".parse().unwrap(),
+            name: "np-london".parse().unwrap(),
         }
     }
 

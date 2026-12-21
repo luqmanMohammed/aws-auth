@@ -172,10 +172,10 @@ mod tests {
     fn saved(namespace: Option<&str>, endpoint: &str) -> SavedContext {
         SavedContext {
             cluster: Cluster {
-                account: "111111111111".to_string(),
-                role: "Admin".to_string(),
-                region: "eu-west-2".to_string(),
-                name: "np-london".to_string(),
+                account: "111111111111".parse().unwrap(),
+                role: "Admin".parse().unwrap(),
+                region: "eu-west-2".parse().unwrap(),
+                name: "np-london".parse().unwrap(),
             },
             namespace: namespace.map(|ns| ns.parse().unwrap()),
             sso_cache_dir: None,

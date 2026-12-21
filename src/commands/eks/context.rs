@@ -7,7 +7,6 @@ use crate::aws_sso::build_sso_mgr_cached;
 use crate::cmd::{EksContext, FormatArgs, OutputFormat, RoleSessionArgs};
 use crate::utils::formatters::{self, TabularFormatter, json::JsonFormatter, text::TextFormatter};
 use crate::utils::{resolve_assume_identifier, select};
-use aws_config::Region;
 use std::path::Path;
 
 const LIST_FIELDS: [&str; 6] = [
@@ -119,10 +118,7 @@ fn eks_client_factory(
             refresh_sts_token,
             ignore_cache,
         )?;
-        Ok(EksSdkAdapter::new(
-            Region::new(cluster.region.clone()),
-            credentials,
-        ))
+        Ok(EksSdkAdapter::new(cluster.region.to_sdk(), credentials))
     })
 }
 
@@ -145,8 +141,8 @@ pub fn exec_context(subcommand: EksContext, config_dir: &Path) -> Result<(), Err
             let identity = resolve_assume_identifier(&mut alias_provider, &assume.assume_input)
                 .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             let cluster = Cluster {
-                account: identity.account.to_string(),
-                role: identity.role.to_string(),
+                account: identity.account.clone(),
+                role: identity.role.clone(),
                 region: assume.region,
                 name: cluster,
             };

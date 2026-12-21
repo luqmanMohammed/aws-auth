@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::process::{Command, ExitStatus, Stdio};
 
 use super::output::{AccountEnd, AccountMeta, AccountStart, BatchOutput, ChildStdio, Target};
+use crate::common::Role;
 use crate::utils::parallel::Job;
 use crate::utils::stdmux::{LogPaths, Mux};
 
@@ -31,7 +32,7 @@ fn outcome(run: io::Result<ExitStatus>) -> Result<(), Error> {
 
 pub struct ExecJob<'a> {
     pub target: Target<'a>,
-    pub role: &'a str,
+    pub role: &'a Role,
     pub credentials: &'a Credentials,
     pub arguments: &'a [String],
     pub output: &'a BatchOutput,
@@ -56,8 +57,9 @@ impl ExecJob<'_> {
         let program = self.arguments.first().ok_or(Error::MissingProgram)?;
         let mut command = Command::new(program);
         command.args(&self.arguments[1..]);
-        command.env("AWS_ACCOUNT_ID", self.target.account_id);
-        command.env("AWS_REGION", self.target.region);
+        command.env("AWS_ACCOUNT_ID", self.target.account_id.as_str());
+        command.env("AWS_REGION", self.target.region.as_str());
+        command.env("AWS_DEFAULT_REGION", self.target.region.as_str());
         command.env("AWS_ACCESS_KEY_ID", self.credentials.access_key_id());
         command.env(
             "AWS_SECRET_ACCESS_KEY",
@@ -77,9 +79,9 @@ impl ExecJob<'_> {
     ) -> (AccountEnd, Option<LogPaths>, Result<(), Error>) {
         command.stdin(Stdio::null());
         let start = AccountStart {
-            account_id: self.target.account_id.to_owned(),
-            region: self.target.region.to_owned(),
-            role: self.role.to_owned(),
+            account_id: self.target.account_id.clone(),
+            region: self.target.region.clone(),
+            role: self.role.clone(),
         };
         let capture = match mux.capture_process(&self.target.to_string(), start) {
             Ok(capture) => capture,
@@ -150,12 +152,16 @@ impl<'a> Job for ExecJob<'a> {
 mod tests {
     use super::*;
     use crate::cmd::OutputMode;
+    use crate::common::{AccountId, Region};
     use crate::utils::test_support::TempDir;
     use std::fs;
     use std::sync::LazyLock;
 
     static CREDENTIALS: LazyLock<Credentials> =
         LazyLock::new(|| Credentials::new("AKID", "SECRET", None, None, "test"));
+    static ACCOUNT: LazyLock<AccountId> = LazyLock::new(|| "111111111111".parse().unwrap());
+    static REGION: LazyLock<Region> = LazyLock::new(|| "eu-west-2".parse().unwrap());
+    static ROLE: LazyLock<Role> = LazyLock::new(|| "AdminRole".parse().unwrap());
 
     fn sh(script: &str) -> Vec<String> {
         vec!["sh".into(), "-c".into(), script.into()]
@@ -164,10 +170,10 @@ mod tests {
     fn job<'a>(output: &'a BatchOutput, arguments: &'a [String]) -> ExecJob<'a> {
         ExecJob {
             target: Target {
-                account_id: "111111111111",
-                region: "eu-west-2",
+                account_id: &ACCOUNT,
+                region: &REGION,
             },
-            role: "AdminRole",
+            role: &ROLE,
             credentials: &CREDENTIALS,
             arguments,
             output,
@@ -237,5 +243,21 @@ mod tests {
             fs::read_to_string(dir.join("111111111111-eu-west-2-stdout.log")).unwrap(),
             ""
         );
+    }
+
+    #[test]
+    fn both_region_variables_name_the_target_region() {
+        let output = BatchOutput::new(&OutputMode::None, None).unwrap();
+        let arguments = sh("true");
+        let command = job(&output, &arguments).command().unwrap();
+
+        let region_of = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value)
+        };
+        assert_eq!(region_of("AWS_REGION"), Some("eu-west-2".as_ref()));
+        assert_eq!(region_of("AWS_DEFAULT_REGION"), Some("eu-west-2".as_ref()));
     }
 }

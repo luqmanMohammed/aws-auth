@@ -10,6 +10,7 @@ use exec::ExecJob;
 use output::{AccountEnd, BatchOutput, Status, Target};
 use regex::Regex;
 
+use crate::common::{AccountId, Role};
 use crate::{
     alias_providers::{self, AliasProviderError, ProvideAliases},
     aws_sso::{
@@ -92,7 +93,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     sso_manager.load_cache(session.sso.ignore_cache)?;
     let listing_cache = ListingCache::from_flags(session.sso.ignore_cache, session.refresh_list);
 
-    let grouped_possible_assumes: Vec<(String, String)> =
+    let grouped_possible_assumes: Vec<(AccountId, Role)> =
         if let Some(ref aliases) = batch_args.aliases {
             alias_provider.load_aliases()?;
             let mut resolved = Vec::with_capacity(aliases.len());
@@ -100,10 +101,10 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             for alias in aliases {
                 match alias_provider.get_alias(alias)? {
                     Some(assume_identity) => resolved.push((
-                        assume_identity.account.to_string(),
-                        assume_identity.role.to_string(),
+                        assume_identity.account.clone(),
+                        assume_identity.role.clone(),
                     )),
-                    None => unknown.push(alias),
+                    None => unknown.push(alias.as_str()),
                 }
             }
             if !unknown.is_empty() {
@@ -129,7 +130,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                     .flat_map(|account_id| {
                         role_order
                             .iter()
-                            .map(move |role| (account_id.to_string(), role.to_string()))
+                            .map(move |role| (account_id.clone(), role.clone()))
                     })
                     .collect::<Vec<_>>()
             } else if let Some(account_name_regex) = &batch_args.account_filter_regex {
@@ -138,28 +139,23 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 sso_manager
                     .list_accounts(listing_cache)?
                     .into_iter()
-                    .filter(|ai| {
-                        ai.account_name.as_ref().is_some()
-                            && regex.is_match(ai.account_name().unwrap())
-                            && ai.account_id().is_some()
-                    })
-                    .flat_map(|ai| {
-                        let account_id = ai.account_id().unwrap().to_string();
+                    .filter(|ai| ai.account_name().is_some_and(|name| regex.is_match(name)))
+                    .filter_map(|ai| ai.account_id()?.parse::<AccountId>().ok())
+                    .flat_map(|account_id| {
                         role_order
                             .iter()
-                            .map(move |role| (account_id.clone(), role.to_string()))
+                            .map(move |role| (account_id.clone(), role.clone()))
                     })
                     .collect::<Vec<_>>()
             } else {
                 sso_manager
                     .list_accounts(listing_cache)?
                     .into_iter()
-                    .filter(|ai| ai.account_id().is_some())
-                    .flat_map(|ai| {
-                        let account_id = ai.account_id().unwrap().to_string();
+                    .filter_map(|ai| ai.account_id()?.parse::<AccountId>().ok())
+                    .flat_map(|account_id| {
                         role_order
                             .iter()
-                            .map(move |role| (account_id.clone(), role.to_string()))
+                            .map(move |role| (account_id.clone(), role.clone()))
                     })
                     .collect::<Vec<_>>()
             }
@@ -169,7 +165,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
         return Err(Error::NoAccountsTargeted);
     }
 
-    let mut credentials_map: HashMap<String, (String, Credentials)> = HashMap::new();
+    let mut credentials_map: HashMap<AccountId, (Role, Credentials)> = HashMap::new();
     for (account_id, role_name) in &grouped_possible_assumes {
         if credentials_map.contains_key(account_id) {
             continue;
@@ -198,9 +194,9 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     // Reported unconditionally: a role_order fallback failing is routine, but an account that
     // resolved under no role at all is silently missing from the run.
     let mut seen = HashSet::new();
-    let mut skipped: Vec<&str> = Vec::new();
+    let mut skipped: Vec<&AccountId> = Vec::new();
     for (account_id, _) in &grouped_possible_assumes {
-        if !credentials_map.contains_key(account_id) && seen.insert(account_id.as_str()) {
+        if !credentials_map.contains_key(account_id) && seen.insert(account_id) {
             skipped.push(account_id);
         }
     }
@@ -211,7 +207,11 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             "WARN: Could not resolve credentials for {} of {} accounts: {}",
             skipped.len(),
             targeted,
-            skipped.join(", ")
+            skipped
+                .iter()
+                .map(|account_id| account_id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     for account_id in &skipped {
@@ -268,7 +268,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             for job in &results {
                 let role = credentials_map
                     .get(job.job_id.account_id)
-                    .map(|(role, _)| role.as_str());
+                    .map(|(role, _)| role);
                 // A job that ran recorded itself; these never got that far.
                 let unrecorded = match &job.result {
                     Ok(_) => None,

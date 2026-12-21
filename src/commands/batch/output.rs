@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 
 use crate::cmd::OutputMode;
+use crate::common::{AccountId, Region, Role};
 use crate::utils::private_fs;
 use crate::utils::stdmux::{Console, GroupBuffer, Layout, LogDirectory, LogPaths, Metadata, Mux};
 
@@ -25,8 +26,8 @@ pub enum Status {
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target<'a> {
-    pub account_id: &'a str,
-    pub region: &'a str,
+    pub account_id: &'a AccountId,
+    pub region: &'a Region,
 }
 
 impl std::fmt::Display for Target<'_> {
@@ -38,9 +39,9 @@ impl std::fmt::Display for Target<'_> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountStart {
-    pub account_id: String,
-    pub region: String,
-    pub role: String,
+    pub account_id: AccountId,
+    pub region: Region,
+    pub role: Role,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,7 +147,7 @@ struct ResultLine<'a> {
     #[serde(flatten)]
     target: Target<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    role: Option<&'a str>,
+    role: Option<&'a Role>,
     #[serde(flatten)]
     end: &'a AccountEnd,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,7 +196,7 @@ impl BatchOutput {
     pub fn record(
         &self,
         target: Target<'_>,
-        role: Option<&str>,
+        role: Option<&Role>,
         end: &AccountEnd,
         logs: Option<&LogPaths>,
     ) -> io::Result<()> {
@@ -267,10 +268,10 @@ mod tests {
         output
             .record(
                 Target {
-                    account_id: "111111111111",
-                    region: "eu-west-2",
+                    account_id: &"111111111111".parse().unwrap(),
+                    region: &"eu-west-2".parse().unwrap(),
                 },
-                Some("AdminRole"),
+                Some(&"AdminRole".parse().unwrap()),
                 &failed,
                 Some(&logs),
             )
@@ -278,8 +279,8 @@ mod tests {
         output
             .record(
                 Target {
-                    account_id: "222222222222",
-                    region: "us-east-1",
+                    account_id: &"222222222222".parse().unwrap(),
+                    region: &"us-east-1".parse().unwrap(),
                 },
                 None,
                 &AccountEnd::not_run(Status::Unresolved),

@@ -1,3 +1,4 @@
+use crate::common::AccountId;
 use aws_config::Region;
 
 use jiff::Timestamp;
@@ -10,7 +11,7 @@ use crate::cmd::{EvalOutputFormat, EvalShell};
 
 pub struct ExecEvalInputs<'a> {
     pub region: Region,
-    pub account: &'a str,
+    pub account: &'a AccountId,
     pub output: &'a EvalOutputFormat,
     pub shell: &'a EvalShell,
 }
@@ -25,14 +26,13 @@ struct CredentialProcess<'a> {
     secret_access_key: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_token: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     expiration: Option<String>,
-    account_id: &'a str,
+    account_id: &'a AccountId,
     region: &'a str,
 }
 
 impl<'a> CredentialProcess<'a> {
-    fn new(credentials: &'a Credentials, region: &'a Region, account_id: &'a str) -> Self {
+    fn new(credentials: &'a Credentials, region: &'a Region, account_id: &'a AccountId) -> Self {
         Self {
             version: 1,
             access_key_id: credentials.access_key_id(),
@@ -131,7 +131,7 @@ mod tests {
             serde_json::to_value(CredentialProcess::new(
                 &credentials,
                 &region,
-                "111111111111"
+                &"111111111111".parse().unwrap()
             ))
             .unwrap(),
             serde_json::json!({
@@ -155,7 +155,7 @@ mod tests {
         let json = serde_json::to_value(CredentialProcess::new(
             &credentials,
             &region,
-            "111111111111",
+            &"111111111111".parse().unwrap(),
         ))
         .unwrap();
 

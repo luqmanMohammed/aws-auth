@@ -13,7 +13,7 @@ pub mod test_support;
 use crate::alias_providers::ProvideAliases;
 use crate::aws_sso::ConfigError;
 use crate::cmd::AssumeInput;
-use crate::common::AssumeIdentifier;
+use crate::common::{Alias, AssumeIdentifier};
 use std::path::{Path, PathBuf};
 
 pub fn resolve_config_dir(config_dir: Option<&Path>) -> Result<PathBuf, ConfigError> {
@@ -30,7 +30,7 @@ pub fn resolve_config_dir(config_dir: Option<&Path>) -> Result<PathBuf, ConfigEr
 #[derive(Debug)]
 pub enum AssumeIdResolverError<'a, PE: std::error::Error> {
     ProviderError(PE),
-    AliasNotFoundError(&'a str),
+    AliasNotFoundError(&'a Alias),
 }
 
 impl<PE: std::error::Error> std::fmt::Display for AssumeIdResolverError<'_, PE> {

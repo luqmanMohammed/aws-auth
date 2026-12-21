@@ -4,6 +4,7 @@ use crate::aws::APP_NAME;
 use crate::aws::sso::SsoApi;
 use crate::aws_sso::cache::ManageCache;
 use crate::aws_sso::types::ClientInformation;
+use crate::common::{AccountId, Role, StartUrl};
 use crate::utils::lockout::Lockout;
 use aws_sdk_sso::operation::get_role_credentials::{
     GetRoleCredentialsError, GetRoleCredentialsInput,
@@ -126,7 +127,7 @@ where
 {
     api: A,
     cache_manager: CacheRefMut<'a, C>,
-    start_url: String,
+    start_url: StartUrl,
     retry_interval: Duration,
     lockout: Option<Lockout>,
     directory_cache: Option<DirectoryCache>,
@@ -148,7 +149,7 @@ where
     pub fn new(
         api: A,
         cache_manager: impl Into<CacheRefMut<'a, C>>,
-        start_url: impl Into<String>,
+        start_url: StartUrl,
         retry_interval: Option<Duration>,
         code_writer: Option<Box<dyn std::io::Write>>,
         handle_cache: bool,
@@ -158,7 +159,7 @@ where
         Self {
             api,
             cache_manager: cache_manager.into(),
-            start_url: start_url.into(),
+            start_url,
             retry_interval: retry_interval.unwrap_or(DEFAULT_CREATE_TOKEN_RETRY_INTERVAL),
             client_info: ClientInformation::default(),
             code_writer: match code_writer {
@@ -314,7 +315,7 @@ where
 
     pub fn list_account_roles(
         &mut self,
-        account_id: &str,
+        account_id: &AccountId,
         listing_cache: ListingCache,
     ) -> Result<Vec<RoleInfo>, C::Error> {
         if listing_cache == ListingCache::Use
@@ -336,7 +337,7 @@ where
                     .api
                     .list_account_roles(input(
                         ListAccountRolesInput::builder()
-                            .account_id(account_id)
+                            .account_id(account_id.as_str())
                             .access_token(access_token)
                             .build(),
                     ))
@@ -357,8 +358,8 @@ where
 
     pub fn assume_role(
         &mut self,
-        account_id: &str,
-        role_name: &str,
+        account_id: &AccountId,
+        role_name: &Role,
         refresh_sts_token: bool,
         ignore_cache: bool,
     ) -> Result<Credentials, C::Error> {
@@ -429,7 +430,7 @@ where
                             .as_deref()
                             .expect(EXPECT_MESSAGE),
                     )
-                    .start_url(&self.start_url)
+                    .start_url(self.start_url.as_str())
                     .build(),
             ))
             .map_err(Error::OidcStartDeviceAuthorization)?;
@@ -556,15 +557,15 @@ where
 
     fn resolve_credentials(
         &self,
-        role_name: &str,
-        account_id: &str,
+        role_name: &Role,
+        account_id: &AccountId,
     ) -> Result<Credentials, C::Error> {
         let credentials = self
             .api
             .get_role_credentials(input(
                 GetRoleCredentialsInput::builder()
-                    .role_name(role_name)
-                    .account_id(account_id)
+                    .role_name(role_name.as_str())
+                    .account_id(account_id.as_str())
                     .access_token(
                         self.client_info
                             .access_token

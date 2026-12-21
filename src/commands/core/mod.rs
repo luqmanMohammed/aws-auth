@@ -1,7 +1,6 @@
 mod eval;
 mod exec;
 
-use aws_config::Region;
 use eval::ExecEvalInputs;
 use exec::ExecExecInputs;
 
@@ -51,7 +50,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: Region::new(assume_args.region.clone()),
+                    region: assume_args.region.to_sdk(),
                     account: assume_identity.account,
                     output,
                     shell,
@@ -62,7 +61,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: Region::new(assume_args.region.clone()),
+                    region: assume_args.region.to_sdk(),
                     arguments: arguments.clone(),
                 },
             )?;

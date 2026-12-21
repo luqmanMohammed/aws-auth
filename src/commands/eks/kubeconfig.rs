@@ -174,10 +174,10 @@ mod tests {
 
     fn cluster() -> Cluster {
         Cluster {
-            account: "011111111111".to_string(),
-            role: "Admin".to_string(),
-            region: "eu-west-2".to_string(),
-            name: "np-london".to_string(),
+            account: "011111111111".parse().unwrap(),
+            role: "Admin".parse().unwrap(),
+            region: "eu-west-2".parse().unwrap(),
+            name: "np-london".parse().unwrap(),
         }
     }
 
@@ -205,6 +205,7 @@ mod tests {
     #[test]
     fn the_plugin_args_parse_back_to_the_same_token_request() {
         use crate::cmd::{Cli, Commands, Eks};
+        use crate::common::{AccountId, ClusterName, Role};
         use clap::Parser;
 
         let cluster = cluster();
@@ -219,10 +220,19 @@ mod tests {
         };
 
         let target = token.target;
-        assert_eq!(target.assume_input.account.as_deref(), Some("011111111111"));
-        assert_eq!(target.assume_input.role.as_deref(), Some("Admin"));
-        assert_eq!(target.region, "eu-west-2");
-        assert_eq!(target.cluster.as_deref(), Some("np-london"));
+        assert_eq!(
+            target.assume_input.account.as_ref().map(AccountId::as_str),
+            Some("011111111111")
+        );
+        assert_eq!(
+            target.assume_input.role.as_ref().map(Role::as_str),
+            Some("Admin")
+        );
+        assert_eq!(target.region.as_str(), "eu-west-2");
+        assert_eq!(
+            target.cluster.as_ref().map(ClusterName::as_str),
+            Some("np-london")
+        );
         assert_eq!(
             target.session.sso.dirs.config_dir(),
             Some(std::path::absolute("/config").unwrap().as_path())

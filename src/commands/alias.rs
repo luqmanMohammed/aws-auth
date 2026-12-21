@@ -12,7 +12,7 @@ pub enum Error {
     #[error("Error loading aliases: {0}")]
     AliasProvider(#[from] AliasProviderError),
     #[error("Alias {0} already exists, set overwrite flag to overwrite existing alias")]
-    AliasAlreadyExists(String),
+    AliasAlreadyExists(crate::common::Alias),
     #[error("Unknown --omit-fields value(s): {0}")]
     UnknownOmitFields(String),
     #[error("Error formating aliases list using json output: {0}")]

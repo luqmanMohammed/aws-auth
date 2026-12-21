@@ -2,6 +2,7 @@ use super::context_files::ContextFiles;
 use super::names::{ContextName, Namespace};
 use super::{Error, describe_endpoint};
 use crate::aws::eks::EksApi;
+use crate::common::{AccountId, ClusterName, Region, Role};
 use crate::utils::private_fs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -14,11 +15,11 @@ const CONTEXTS_FILE: &str = "eks-contexts.json";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cluster {
     #[serde(rename = "accountId")]
-    pub account: String,
-    pub role: String,
-    pub region: String,
+    pub account: AccountId,
+    pub role: Role,
+    pub region: Region,
     #[serde(rename = "cluster")]
-    pub name: String,
+    pub name: ClusterName,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -264,10 +265,10 @@ mod tests {
     fn saved(cluster: &str, namespace: Option<&str>) -> SavedContext {
         SavedContext {
             cluster: Cluster {
-                account: "111111111111".to_string(),
-                role: "Admin".to_string(),
-                region: "eu-west-2".to_string(),
-                name: cluster.to_string(),
+                account: "111111111111".parse().unwrap(),
+                role: "Admin".parse().unwrap(),
+                region: "eu-west-2".parse().unwrap(),
+                name: cluster.parse().unwrap(),
             },
             namespace: namespace.map(|ns| ns.parse().unwrap()),
             sso_cache_dir: None,
