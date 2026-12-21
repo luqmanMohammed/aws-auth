@@ -21,8 +21,25 @@ pub enum Status {
     Unresolved,
 }
 
+/// One account in one region: what a job runs against, and the name its output goes by.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target<'a> {
+    pub account_id: &'a str,
+    pub region: &'a str,
+}
+
+impl std::fmt::Display for Target<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.account_id, self.region)
+    }
+}
+
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AccountStart {
+    pub account_id: String,
+    pub region: String,
     pub role: String,
 }
 
@@ -126,7 +143,8 @@ pub enum ChildStdio {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResultLine<'a> {
-    account_id: &'a str,
+    #[serde(flatten)]
+    target: Target<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<&'a str>,
     #[serde(flatten)]
@@ -176,7 +194,7 @@ impl BatchOutput {
     /// Adds one account to the results file, naming its logs relative to the directory.
     pub fn record(
         &self,
-        account_id: &str,
+        target: Target<'_>,
         role: Option<&str>,
         end: &AccountEnd,
         logs: Option<&LogPaths>,
@@ -185,7 +203,7 @@ impl BatchOutput {
             return Ok(());
         };
         let line = ResultLine {
-            account_id,
+            target,
             role,
             end,
             stdout: logs.and_then(|logs| file_name(&logs.stdout)),
@@ -238,8 +256,8 @@ mod tests {
         let dir = TempDir::new("batch-output-results");
         let output = BatchOutput::new(&OutputMode::None, Some(dir.path().to_path_buf())).unwrap();
         let logs = LogPaths {
-            stdout: dir.join("111111111111-stdout.log"),
-            stderr: dir.join("111111111111-stderr.log"),
+            stdout: dir.join("111111111111-eu-west-2-stdout.log"),
+            stderr: dir.join("111111111111-eu-west-2-stderr.log"),
         };
         let failed = AccountEnd {
             exit_code: Some(3),
@@ -247,11 +265,22 @@ mod tests {
         };
 
         output
-            .record("111111111111", Some("AdminRole"), &failed, Some(&logs))
+            .record(
+                Target {
+                    account_id: "111111111111",
+                    region: "eu-west-2",
+                },
+                Some("AdminRole"),
+                &failed,
+                Some(&logs),
+            )
             .unwrap();
         output
             .record(
-                "222222222222",
+                Target {
+                    account_id: "222222222222",
+                    region: "us-east-1",
+                },
                 None,
                 &AccountEnd::not_run(Status::Unresolved),
                 None,
@@ -263,13 +292,18 @@ mod tests {
             vec![
                 serde_json::json!({
                     "accountId": "111111111111",
+                    "region": "eu-west-2",
                     "role": "AdminRole",
                     "status": "failed",
                     "exitCode": 3,
-                    "stdout": "111111111111-stdout.log",
-                    "stderr": "111111111111-stderr.log",
+                    "stdout": "111111111111-eu-west-2-stdout.log",
+                    "stderr": "111111111111-eu-west-2-stderr.log",
                 }),
-                serde_json::json!({"accountId": "222222222222", "status": "unresolved"}),
+                serde_json::json!({
+                    "accountId": "222222222222",
+                    "region": "us-east-1",
+                    "status": "unresolved",
+                }),
             ]
         );
     }

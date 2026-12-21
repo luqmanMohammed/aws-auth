@@ -2,7 +2,7 @@ use aws_sdk_ssooidc::config::Credentials;
 use std::io::{self, Write};
 use std::process::{Command, ExitStatus, Stdio};
 
-use super::output::{AccountEnd, AccountMeta, AccountStart, BatchOutput, ChildStdio};
+use super::output::{AccountEnd, AccountMeta, AccountStart, BatchOutput, ChildStdio, Target};
 use crate::utils::parallel::Job;
 use crate::utils::stdmux::{LogPaths, Mux};
 
@@ -30,10 +30,9 @@ fn outcome(run: io::Result<ExitStatus>) -> Result<(), Error> {
 }
 
 pub struct ExecJob<'a> {
-    pub account_id: &'a str,
+    pub target: Target<'a>,
     pub role: &'a str,
     pub credentials: &'a Credentials,
-    pub region: &'a str,
     pub arguments: &'a [String],
     pub output: &'a BatchOutput,
 }
@@ -41,7 +40,7 @@ pub struct ExecJob<'a> {
 impl std::fmt::Debug for ExecJob<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecJob")
-            .field("account_id", &self.account_id)
+            .field("target", &self.target)
             .field("role", &self.role)
             .finish_non_exhaustive()
     }
@@ -57,8 +56,8 @@ impl ExecJob<'_> {
         let program = self.arguments.first().ok_or(Error::MissingProgram)?;
         let mut command = Command::new(program);
         command.args(&self.arguments[1..]);
-        command.env("AWS_ACCOUNT_ID", self.account_id);
-        command.env("AWS_REGION", self.region);
+        command.env("AWS_ACCOUNT_ID", self.target.account_id);
+        command.env("AWS_REGION", self.target.region);
         command.env("AWS_ACCESS_KEY_ID", self.credentials.access_key_id());
         command.env(
             "AWS_SECRET_ACCESS_KEY",
@@ -78,9 +77,11 @@ impl ExecJob<'_> {
     ) -> (AccountEnd, Option<LogPaths>, Result<(), Error>) {
         command.stdin(Stdio::null());
         let start = AccountStart {
+            account_id: self.target.account_id.to_owned(),
+            region: self.target.region.to_owned(),
             role: self.role.to_owned(),
         };
-        let capture = match mux.capture_process(self.account_id, start) {
+        let capture = match mux.capture_process(&self.target.to_string(), start) {
             Ok(capture) => capture,
             Err(err) => return (AccountEnd::failed(&err), None, Err(Error::Io(err))),
         };
@@ -93,7 +94,7 @@ impl ExecJob<'_> {
                     let _ = writeln!(
                         io::stderr(),
                         "WARN: account {}: its output could not be shown: {err}",
-                        self.account_id
+                        self.target
                     );
                 }
                 delivery.log_error.map(Error::Log)
@@ -110,10 +111,10 @@ impl ExecJob<'_> {
 impl<'a> Job for ExecJob<'a> {
     type Error = Error;
     type Output = ();
-    type Id = &'a str;
+    type Id = Target<'a>;
 
-    fn id(&self) -> &&'a str {
-        &self.account_id
+    fn id(&self) -> &Target<'a> {
+        &self.target
     }
 
     fn execute(self) -> Result<Self::Output, Self::Error> {
@@ -121,7 +122,7 @@ impl<'a> Job for ExecJob<'a> {
             Ok(command) => command,
             Err(err) => {
                 let recorded = self.output.record(
-                    self.account_id,
+                    self.target,
                     Some(self.role),
                     &AccountEnd::failed(&err),
                     None,
@@ -139,7 +140,7 @@ impl<'a> Job for ExecJob<'a> {
         };
         let recorded = self
             .output
-            .record(self.account_id, Some(self.role), &end, logs.as_ref());
+            .record(self.target, Some(self.role), &end, logs.as_ref());
         result.and(recorded.map_err(Error::Results))
     }
 }
@@ -162,10 +163,12 @@ mod tests {
 
     fn job<'a>(output: &'a BatchOutput, arguments: &'a [String]) -> ExecJob<'a> {
         ExecJob {
-            account_id: "111111111111",
+            target: Target {
+                account_id: "111111111111",
+                region: "eu-west-2",
+            },
             role: "AdminRole",
             credentials: &CREDENTIALS,
-            region: "eu-west-2",
             arguments,
             output,
         }
@@ -192,18 +195,18 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(
-            fs::read_to_string(dir.join("111111111111-stdout.log")).unwrap(),
+            fs::read_to_string(dir.join("111111111111-eu-west-2-stdout.log")).unwrap(),
             "out\n"
         );
         assert_eq!(
-            fs::read_to_string(dir.join("111111111111-stderr.log")).unwrap(),
+            fs::read_to_string(dir.join("111111111111-eu-west-2-stderr.log")).unwrap(),
             "err\n"
         );
         let line = result_of(&dir);
         assert_eq!(line["status"], "failed");
         assert_eq!(line["exitCode"], 3);
         assert_eq!(line["role"], "AdminRole");
-        assert_eq!(line["stdout"], "111111111111-stdout.log");
+        assert_eq!(line["stdout"], "111111111111-eu-west-2-stdout.log");
     }
 
     #[test]
@@ -231,7 +234,7 @@ mod tests {
             .expect("cat of /dev/null ends at once");
 
         assert_eq!(
-            fs::read_to_string(dir.join("111111111111-stdout.log")).unwrap(),
+            fs::read_to_string(dir.join("111111111111-eu-west-2-stdout.log")).unwrap(),
             ""
         );
     }

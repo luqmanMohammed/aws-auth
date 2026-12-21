@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use crate::utils::parallel::{JobError, run_parallel};
 use aws_sdk_ssooidc::config::Credentials;
 use exec::ExecJob;
-use output::{AccountEnd, BatchOutput, Status};
+use output::{AccountEnd, BatchOutput, Status, Target};
 use regex::Regex;
 
 use crate::{
@@ -215,14 +215,16 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
         );
     }
     for account_id in &skipped {
-        output
-            .record(
-                account_id,
-                None,
-                &AccountEnd::not_run(Status::Unresolved),
-                None,
-            )
-            .map_err(Error::Results)?;
+        for region in batch_args.regions.iter() {
+            output
+                .record(
+                    Target { account_id, region },
+                    None,
+                    &AccountEnd::not_run(Status::Unresolved),
+                    None,
+                )
+                .map_err(Error::Results)?;
+        }
     }
     if credentials_map.is_empty() {
         return Err(Error::NoCredentialsResolved(targeted));
@@ -241,15 +243,18 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             let _ = &arguments
                 .first()
                 .ok_or(Error::MissingRequiredArg("Missing program".to_string()))?;
+
             let jobs: Vec<_> = credentials_map
                 .iter()
-                .map(|(account_id, (role, credentials))| ExecJob {
-                    account_id,
-                    role,
-                    arguments: &arguments,
-                    credentials,
-                    region: &batch_args.region,
-                    output: &output,
+                .flat_map(|(account_id, (role, credentials))| {
+                    let (arguments, output) = (&arguments, &output);
+                    batch_args.regions.iter().map(move |region| ExecJob {
+                        target: Target { account_id, region },
+                        role,
+                        arguments,
+                        credentials,
+                        output,
+                    })
                 })
                 .collect();
 
@@ -262,7 +267,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             let mut skipped = 0;
             for job in &results {
                 let role = credentials_map
-                    .get(job.job_id)
+                    .get(job.job_id.account_id)
                     .map(|(role, _)| role.as_str());
                 // A job that ran recorded itself; these never got that far.
                 let unrecorded = match &job.result {

@@ -101,6 +101,18 @@ impl EvalShell {
     pub const NATIVE: EvalShell = EvalShell::Sh;
 }
 
+/// Each region once, in the order first given, so no account runs twice in one region.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Regions(Vec<String>);
+
+impl std::ops::Deref for Regions {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        &self.0
+    }
+}
+
 fn validate_account_id(s: &str) -> Result<String, String> {
     if s.len() != 12 {
         return Err(format!(
@@ -142,6 +154,19 @@ fn parse_region(s: &str) -> Result<String, String> {
     } else {
         Err("expected a region such as eu-west-2 or us-gov-west-1".to_string())
     }
+}
+
+/// Clap parses a delimited list one value at a time, so the whole list is parsed here to see
+/// the repeats.
+fn parse_regions(s: &str) -> Result<Regions, String> {
+    let mut regions = Vec::new();
+    for region in s.split(',') {
+        let region = parse_region(region)?;
+        if !regions.contains(&region) {
+            regions.push(region);
+        }
+    }
+    Ok(Regions(regions))
 }
 
 fn parse_eks_expiry(s: &str) -> Result<SignedDuration, String> {
@@ -813,10 +838,10 @@ pub struct BatchArgs {
     #[arg(short = ARG_SHORT_ACCOUNT_FILTER_REGEX, long)]
     pub account_filter_regex: Option<String>,
 
-    /// AWS region for operations
-    /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
-    pub region: String,
+    /// AWS region/s for operations (comma-separated list)
+    /// Default: [eu-west-2]
+    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_regions, default_value = "eu-west-2")]
+    pub regions: Regions,
 
     /// Number of concurrent operations to perform (at least 1)
     /// Default: 1 (sequential processing)
@@ -979,6 +1004,18 @@ mod tests {
         ] {
             assert_eq!(parse_region(region).as_deref(), Ok(region));
         }
+    }
+
+    #[test]
+    fn a_repeated_region_is_kept_once_in_its_first_position() {
+        let regions = parse_regions("eu-west-2,us-east-1,eu-west-2").unwrap();
+        assert_eq!(*regions, ["eu-west-2", "us-east-1"]);
+    }
+
+    #[test]
+    fn one_malformed_region_rejects_the_list() {
+        assert!(parse_regions("eu-west-2,eu-west2").is_err());
+        assert!(parse_regions("eu-west-2,").is_err(), "trailing comma");
     }
 
     #[test]
@@ -1344,10 +1381,11 @@ mod tests {
 
     /// The batch commands take list forms of concepts the single-account commands take one of,
     /// so one letter covers each of these families rather than one long flag.
-    const SHORT_FLAG_FAMILIES: [&[&str]; 3] = [
+    const SHORT_FLAG_FAMILIES: [&[&str]; 4] = [
         &["account", "account-ids"],
         &["role", "role-order"],
         &["alias", "aliases"],
+        &["region", "regions"],
     ];
 
     fn same_family(one: &str, other: &str) -> bool {
