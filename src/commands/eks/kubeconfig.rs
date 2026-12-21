@@ -204,8 +204,7 @@ mod tests {
 
     #[test]
     fn the_plugin_args_parse_back_to_the_same_token_request() {
-        use crate::cmd::{Cli, Commands, Eks};
-        use crate::common::{AccountId, ClusterName, Role};
+        use crate::cmd::{AssumeTarget, Cli, ClusterTarget, Commands, Eks};
         use clap::Parser;
 
         let cluster = cluster();
@@ -221,17 +220,15 @@ mod tests {
 
         let target = token.target;
         assert_eq!(
-            target.assume_input.account.as_ref().map(AccountId::as_str),
-            Some("011111111111")
-        );
-        assert_eq!(
-            target.assume_input.role.as_ref().map(Role::as_str),
-            Some("Admin")
-        );
-        assert_eq!(target.region.as_str(), "eu-west-2");
-        assert_eq!(
-            target.cluster.as_ref().map(ClusterName::as_str),
-            Some("np-london")
+            target.cluster,
+            ClusterTarget::Direct {
+                assume: AssumeTarget::Direct {
+                    account: "011111111111".parse().unwrap(),
+                    role: "Admin".parse().unwrap(),
+                },
+                cluster: "np-london".parse().unwrap(),
+                region: "eu-west-2".parse().unwrap(),
+            }
         );
         assert_eq!(
             target.session.sso.dirs.config_dir(),

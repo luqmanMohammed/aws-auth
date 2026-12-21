@@ -1,7 +1,8 @@
 use crate::aws_sso::config::CacheBackend;
 use crate::commands::eks::{ContextName, Namespace};
 use crate::common::{self, AccountId, ClusterName, Region, Role, StartUrl};
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use jiff::SignedDuration;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -172,22 +173,85 @@ fn parse_context_name(s: &str) -> Result<ContextName, String> {
     s.to_ascii_lowercase().parse()
 }
 
-#[derive(Args, Clone)]
+/// Clap derives `Args` only for structs, so an enum of what the flags mean is filled through
+/// the struct clap derives for them and converted with `TryFrom`, failing as a usage error.
+macro_rules! args_via {
+    ($target:ty, $input:ty) => {
+        impl FromArgMatches for $target {
+            fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+                <$input>::from_arg_matches(matches)?.try_into()
+            }
+
+            fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+                *self = Self::from_arg_matches(matches)?;
+                Ok(())
+            }
+        }
+
+        impl Args for $target {
+            fn group_id() -> Option<clap::Id> {
+                <$input>::group_id()
+            }
+
+            fn augment_args(command: clap::Command) -> clap::Command {
+                <$input>::augment_args(command)
+            }
+
+            fn augment_args_for_update(command: clap::Command) -> clap::Command {
+                <$input>::augment_args_for_update(command)
+            }
+        }
+    };
+}
+
+#[derive(Args)]
 #[group(required = true, multiple = true)]
-pub struct AssumeInput {
+struct AssumeInput {
     /// AWS Account ID to authenticate against (must be 12 digits)
     #[arg(short = ARG_SHORT_ACCOUNT, long, requires="role", conflicts_with="alias")]
-    pub account: Option<AccountId>,
+    account: Option<AccountId>,
 
     /// AWS IAM Role to assume during authentication
     #[arg(short = ARG_SHORT_ROLE, long, requires="account", conflicts_with="alias")]
-    pub role: Option<Role>,
+    role: Option<Role>,
 
     /// Predefined alias for an account and role combination
     /// Use instead of specifying account and role separately
     #[arg(short = ARG_SHORT_ALIAS, long, conflicts_with="account", conflicts_with="role")]
-    pub alias: Option<common::Alias>,
+    alias: Option<common::Alias>,
 }
+
+/// Who to sign in as: an account and role given directly, or an alias naming both.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssumeTarget {
+    Direct { account: AccountId, role: Role },
+    Alias(common::Alias),
+}
+
+impl TryFrom<AssumeInput> for AssumeTarget {
+    type Error = clap::Error;
+
+    fn try_from(input: AssumeInput) -> Result<Self, Self::Error> {
+        match input {
+            AssumeInput {
+                account: Some(account),
+                role: Some(role),
+                alias: None,
+            } => Ok(Self::Direct { account, role }),
+            AssumeInput {
+                account: None,
+                role: None,
+                alias: Some(alias),
+            } => Ok(Self::Alias(alias)),
+            _ => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                "give --account with --role, or --alias\n",
+            )),
+        }
+    }
+}
+
+args_via!(AssumeTarget, AssumeInput);
 
 /// Where aws-auth keeps its configuration
 #[derive(Args)]
@@ -271,7 +335,7 @@ pub struct ListSessionArgs {
 #[derive(Args)]
 pub struct AssumeRoleArgs {
     #[command(flatten)]
-    pub assume_input: AssumeInput,
+    pub target: AssumeTarget,
 
     #[command(flatten)]
     pub session: RoleSessionArgs,
@@ -476,11 +540,10 @@ impl CoreCommands {
     }
 }
 
-/// Selects an EKS cluster by account, role, cluster and region, or by a saved context
 #[derive(Args)]
-pub struct EksTargetArgs {
+struct ClusterTargetInput {
     #[command(flatten)]
-    pub assume_input: AssumeInput,
+    assume_input: AssumeInput,
 
     /// Saved EKS context to use instead of account, role, cluster, region and SSO cache dir
     /// Manage contexts with aws-auth eks context
@@ -491,16 +554,64 @@ pub struct EksTargetArgs {
         conflicts_with_all = ["account", "role", "alias", "cluster", "region", "sso_cache_dir"],
         value_parser = parse_context_name
     )]
-    pub context: Option<ContextName>,
+    context: Option<ContextName>,
 
     /// Name of the EKS cluster
     #[arg(short = ARG_SHORT_CLUSTER, long, required_unless_present = "context")]
-    pub cluster: Option<ClusterName>,
+    cluster: Option<ClusterName>,
 
     /// AWS region of the EKS cluster
     /// Default: eu-west-2
     #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
-    pub region: Region,
+    region: Region,
+}
+
+/// An EKS cluster named by a saved context, or given by who to sign in as, its name and region.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClusterTarget {
+    Context(ContextName),
+    Direct {
+        assume: AssumeTarget,
+        cluster: ClusterName,
+        region: Region,
+    },
+}
+
+impl TryFrom<ClusterTargetInput> for ClusterTarget {
+    type Error = clap::Error;
+
+    fn try_from(input: ClusterTargetInput) -> Result<Self, Self::Error> {
+        match input {
+            ClusterTargetInput {
+                context: Some(name),
+                cluster: None,
+                ..
+            } => Ok(Self::Context(name)),
+            ClusterTargetInput {
+                assume_input,
+                context: None,
+                cluster: Some(cluster),
+                region,
+            } => Ok(Self::Direct {
+                assume: assume_input.try_into()?,
+                cluster,
+                region,
+            }),
+            _ => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                "give --cluster, or --context\n",
+            )),
+        }
+    }
+}
+
+args_via!(ClusterTarget, ClusterTargetInput);
+
+/// Selects an EKS cluster by account, role, cluster and region, or by a saved context
+#[derive(Args)]
+pub struct EksTargetArgs {
+    #[command(flatten)]
+    pub cluster: ClusterTarget,
 
     #[command(flatten)]
     pub session: RoleSessionArgs,
@@ -1183,21 +1294,17 @@ mod tests {
         let Eks::Token { token } = eks_command(parse_eks_target("token", &target).unwrap()) else {
             panic!("expected eks token");
         };
-        let target = token.target;
         assert_eq!(
-            target.assume_input.account.as_ref().map(AccountId::as_str),
-            Some("111111111111")
+            token.target.cluster,
+            ClusterTarget::Direct {
+                assume: AssumeTarget::Direct {
+                    account: "111111111111".parse().unwrap(),
+                    role: "Admin".parse().unwrap(),
+                },
+                cluster: "prod".parse().unwrap(),
+                region: "eu-west-1".parse().unwrap(),
+            }
         );
-        assert_eq!(
-            target.assume_input.role.as_ref().map(Role::as_str),
-            Some("Admin")
-        );
-        assert_eq!(target.region.as_str(), "eu-west-1");
-        assert_eq!(
-            target.cluster.as_ref().map(ClusterName::as_str),
-            Some("prod")
-        );
-        assert_eq!(target.context, None);
     }
 
     #[test]
@@ -1337,8 +1444,8 @@ mod tests {
             panic!("expected kubeconfig");
         };
         assert_eq!(
-            target.context.map(|name| name.to_string()).as_deref(),
-            Some("np")
+            target.cluster,
+            ClusterTarget::Context("np".parse().unwrap())
         );
     }
 

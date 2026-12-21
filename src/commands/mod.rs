@@ -1,4 +1,5 @@
 pub mod alias;
+pub mod assume;
 pub mod batch;
 pub mod core;
 pub mod eks;
