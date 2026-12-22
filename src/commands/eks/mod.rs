@@ -12,9 +12,10 @@ pub use names::{ContextName, Namespace};
 use crate::alias_providers::build_alias_provider;
 use crate::aws::eks::{EksApi, EksSdkAdapter};
 use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
-use crate::cmd::{Eks, EksTargetArgs, RoleSessionArgs};
-use crate::utils::{private_fs, process, resolve_assume_identifier, resolve_config_dir};
-use aws_config::Region;
+use crate::cmd::{ClusterTarget, Eks, EksTargetArgs, RoleSessionArgs};
+use crate::commands::assume::resolve_assume_identifier;
+use crate::common::ClusterName;
+use crate::utils::{private_fs, process, resolve_config_dir};
 use aws_sdk_eks::operation::describe_cluster::{DescribeClusterError, DescribeClusterInput};
 use aws_sdk_ssooidc::config::Credentials;
 use aws_smithy_runtime_api::client::result::SdkError;
@@ -136,8 +137,8 @@ impl ResolvedTarget<'_> {
 }
 
 fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTarget<'a>, Error> {
-    match (&args.context, &args.cluster) {
-        (Some(name), _) => {
+    match &args.cluster {
+        ClusterTarget::Context(name) => {
             let saved = ContextManager::new(config_dir).get(name)?;
             let sso_dirs = SsoDirs::new(Some(config_dir), saved.sso_cache_dir.as_deref())
                 .map_err(Error::SsoDirs)?;
@@ -147,21 +148,24 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
                 sso_dirs,
             })
         }
-        (None, Some(cluster)) => {
+        ClusterTarget::Direct {
+            assume,
+            cluster,
+            region,
+        } => {
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(&mut alias_provider, &args.assume_input)
+            let identity = resolve_assume_identifier(&mut alias_provider, assume)
                 .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             Ok(ResolvedTarget::Direct {
                 cluster: Cluster {
-                    account: identity.account.to_string(),
-                    role: identity.role.to_string(),
-                    region: args.region.clone(),
+                    account: identity.account.clone(),
+                    role: identity.role.clone(),
+                    region: region.clone(),
                     name: cluster.clone(),
                 },
                 sso_dirs: SsoDirs::from_args(&args.session.sso.dirs).map_err(Error::SsoDirs)?,
             })
         }
-        (None, None) => unreachable!("Clap requires --cluster unless --context is given"),
     }
 }
 
@@ -189,11 +193,11 @@ fn assume_role(
     )?)
 }
 
-fn describe_endpoint(api: &impl EksApi, cluster: &str) -> Result<ClusterEndpoint, Error> {
+fn describe_endpoint(api: &impl EksApi, cluster: &ClusterName) -> Result<ClusterEndpoint, Error> {
     let output = api
         .describe_cluster(
             DescribeClusterInput::builder()
-                .name(cluster)
+                .name(cluster.as_str())
                 .build()
                 .expect("SDK input builders check no fields, so building cannot fail"),
         )
@@ -226,8 +230,7 @@ where
     let (kubeconfig_name, endpoint) = match resolved {
         ResolvedTarget::Context { name, saved, .. } => (name.as_str(), saved.endpoint.clone()),
         ResolvedTarget::Direct { .. } => {
-            let region = Region::new(cluster.region.clone());
-            let api = EksSdkAdapter::new(region, credential_resolver()?);
+            let api = EksSdkAdapter::new(cluster.region.to_sdk(), credential_resolver()?);
             (
                 cluster.name.as_str(),
                 describe_endpoint(&api, &cluster.name)?,
@@ -375,10 +378,10 @@ mod tests {
 
     fn cluster() -> Cluster {
         Cluster {
-            account: "111111111111".to_string(),
-            role: "Admin".to_string(),
-            region: "eu-west-2".to_string(),
-            name: "np-london".to_string(),
+            account: "111111111111".parse().unwrap(),
+            role: "Admin".parse().unwrap(),
+            region: "eu-west-2".parse().unwrap(),
+            name: "np-london".parse().unwrap(),
         }
     }
 

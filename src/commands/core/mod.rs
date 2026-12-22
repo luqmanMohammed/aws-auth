@@ -1,7 +1,6 @@
 mod eval;
 mod exec;
 
-use aws_config::Region;
 use eval::ExecEvalInputs;
 use exec::ExecExecInputs;
 
@@ -9,7 +8,8 @@ use crate::{
     alias_providers,
     aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached},
     cmd::CoreCommands,
-    utils::{process, resolve_assume_identifier, resolve_config_dir},
+    commands::assume::resolve_assume_identifier,
+    utils::{process, resolve_config_dir},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -36,7 +36,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
     let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
     let mut sso_manager = build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
     let mut alias_provider = alias_providers::build_alias_provider(&config_dir);
-    let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.assume_input)
+    let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.target)
         .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
 
     let credentials = sso_manager.assume_role(
@@ -51,7 +51,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: Region::new(assume_args.region.clone()),
+                    region: assume_args.region.to_sdk(),
                     account: assume_identity.account,
                     output,
                     shell,
@@ -62,7 +62,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: Region::new(assume_args.region.clone()),
+                    region: assume_args.region.to_sdk(),
                     arguments: arguments.clone(),
                 },
             )?;

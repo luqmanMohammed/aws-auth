@@ -141,7 +141,7 @@ fn manager(cache: MemCache, api: FakeAws, lockout: Option<Lockout>) -> Manager {
     AuthManager::new(
         api,
         cache,
-        START_URL,
+        START_URL.parse().unwrap(),
         Some(Duration::ZERO),
         Some(Box::new(std::io::sink())),
         true,
@@ -153,7 +153,7 @@ fn manager(cache: MemCache, api: FakeAws, lockout: Option<Lockout>) -> Manager {
 fn cached(access_token: Option<&str>, refresh_token: Option<&str>) -> MemCache {
     let mut cache = MemCache::default();
     cache.set_client_info(ClientInformation {
-        start_url: Some(START_URL.to_string()),
+        start_url: Some(START_URL.parse().unwrap()),
         client_id: Some("client-id".to_string()),
         client_secret: Some("client-secret".to_string()),
         client_secret_expires_at: Some(Timestamp::now() + SignedDuration::from_hours(30 * 24)),
@@ -264,7 +264,12 @@ fn unauthorized() -> ApiResult<GetRoleCredentialsOutput, GetRoleCredentialsError
 }
 
 fn assume(manager: &mut Manager) -> Result<Credentials, std::io::Error> {
-    manager.assume_role("111111111111", "Admin", false, false)
+    manager.assume_role(
+        &"111111111111".parse().unwrap(),
+        &"Admin".parse().unwrap(),
+        false,
+        false,
+    )
 }
 
 #[test]
@@ -361,8 +366,8 @@ fn a_cached_access_token_is_used_without_touching_oidc() {
 fn a_cached_session_is_returned_without_calling_aws() {
     let mut cache = cached(Some("cached"), None);
     cache.set_session(
-        "111111111111",
-        "Admin",
+        &"111111111111".parse().unwrap(),
+        &"Admin".parse().unwrap(),
         Credentials::new(
             "AKIA-CACHED",
             "secret",
@@ -452,7 +457,12 @@ fn a_revoked_cached_token_is_refreshed_and_retried_once_per_manager() {
     );
 
     let err = manager
-        .assume_role("222222222222", "Admin", false, false)
+        .assume_role(
+            &"222222222222".parse().unwrap(),
+            &"Admin".parse().unwrap(),
+            false,
+            false,
+        )
         .expect_err("a forbidden role must not trigger another refresh");
     assert!(matches!(err, Error::SsoGetRoleCredentials(_)));
     assert_eq!(
@@ -624,7 +634,7 @@ fn the_default_interval_clears_the_floor_untouched() {
 fn with_directory(manager: Manager, dir: &TempDir) -> Manager {
     manager.with_directory_cache(DirectoryCache::new(
         dir.path(),
-        START_URL,
+        &START_URL.parse().unwrap(),
         SignedDuration::from_hours(1),
     ))
 }
@@ -691,12 +701,12 @@ fn listed_roles_are_served_from_the_directory_cache_per_account() {
         .push_back(roles(&["Admin"]));
     let mut first = with_directory(manager(cached(Some("cached"), None), api, None), &dir);
     first
-        .list_account_roles("1", ListingCache::Use)
+        .list_account_roles(&"111111111111".parse().unwrap(), ListingCache::Use)
         .expect("listing should succeed");
 
     let mut second = with_directory(manager(MemCache::default(), FakeAws::default(), None), &dir);
     let listed = second
-        .list_account_roles("1", ListingCache::Use)
+        .list_account_roles(&"111111111111".parse().unwrap(), ListingCache::Use)
         .expect("the cache should answer");
 
     assert_eq!(listed[0].role_name(), Some("Admin"));
@@ -788,8 +798,12 @@ fn refreshing_the_list_keeps_the_sign_in_and_replaces_the_directory() {
 }
 
 fn seeded_directory(dir: &TempDir) {
-    DirectoryCache::new(dir.path(), START_URL, SignedDuration::from_hours(1))
-        .record_accounts(&[AccountInfo::builder().account_id("1").build()], false);
+    DirectoryCache::new(
+        dir.path(),
+        &START_URL.parse().unwrap(),
+        SignedDuration::from_hours(1),
+    )
+    .record_accounts(&[AccountInfo::builder().account_id("1").build()], false);
     assert!(dir.join("sso-directory.json").exists());
 }
 

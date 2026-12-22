@@ -1,3 +1,4 @@
+use crate::common::{Region, StartUrl};
 use crate::utils::private_fs;
 use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
@@ -28,9 +29,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Deserialize, Serialize)]
 pub struct UnverifiedSsoConfig {
     #[serde(rename = "startURL")]
-    pub start_url: String,
+    pub start_url: StartUrl,
     #[serde(rename = "ssoRegion")]
-    pub sso_region: String,
+    pub sso_region: Region,
     #[serde(rename = "retryInterval", skip_serializing_if = "Option::is_none")]
     pub retry_interval: Option<SignedDuration>,
     #[serde(
@@ -62,7 +63,7 @@ pub enum CacheBackend {
 }
 
 impl UnverifiedSsoConfig {
-    pub fn new(start_url: String, sso_region: String) -> Self {
+    pub fn new(start_url: StartUrl, sso_region: Region) -> Self {
         UnverifiedSsoConfig {
             start_url,
             sso_region,
@@ -104,12 +105,6 @@ impl UnverifiedSsoConfig {
     }
 
     pub fn verify(self) -> Result<AwsSsoConfig> {
-        if self.start_url.trim().is_empty() {
-            return Err(Error::InvalidField("startURL", "must not be empty"));
-        }
-        if self.sso_region.trim().is_empty() {
-            return Err(Error::InvalidField("ssoRegion", "must not be empty"));
-        }
         if self
             .retry_interval
             .is_some_and(|interval| interval.is_negative())
@@ -137,8 +132,7 @@ impl UnverifiedSsoConfig {
     }
 }
 
-/// Only reachable through [`UnverifiedSsoConfig::verify`], so `startURL` and `ssoRegion` are
-/// non-empty here and none of `retryInterval`, `createTokenLockDecay` or `accountCacheTtl` is
+/// Only reachable through [`UnverifiedSsoConfig::verify`], so none of `retryInterval`, `createTokenLockDecay` or `accountCacheTtl` is
 /// negative.
 ///
 /// The accessors returning a bare value resolve their default here. `retryInterval` is defaulted
@@ -148,11 +142,11 @@ impl UnverifiedSsoConfig {
 pub struct AwsSsoConfig(UnverifiedSsoConfig);
 
 impl AwsSsoConfig {
-    pub fn start_url(&self) -> &str {
+    pub fn start_url(&self) -> &StartUrl {
         &self.0.start_url
     }
 
-    pub fn sso_region(&self) -> &str {
+    pub fn sso_region(&self) -> &Region {
         &self.0.sso_region
     }
 
@@ -253,8 +247,8 @@ mod tests {
 
     fn config(decay: Option<SignedDuration>) -> UnverifiedSsoConfig {
         let mut config = UnverifiedSsoConfig::new(
-            "https://a.awsapps.com/start".to_string(),
-            "eu-west-2".to_string(),
+            "https://a.awsapps.com/start".parse().unwrap(),
+            "eu-west-2".parse().unwrap(),
         );
         config.create_token_lock_decay = decay;
         config

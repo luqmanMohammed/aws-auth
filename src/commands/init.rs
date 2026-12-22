@@ -1,6 +1,7 @@
 use crate::aws_sso::cache::sealed_json::SealedJsonCacheManager;
 use crate::aws_sso::config::{CacheBackend, UnverifiedSsoConfig};
 use crate::commands::eks;
+use crate::common::{Region, StartUrl};
 use crate::utils::private_fs;
 use crate::utils::resolve_config_dir;
 use std::path::PathBuf;
@@ -10,8 +11,8 @@ pub struct ExecInitInputs {
     pub update: bool,
     pub recreate: bool,
 
-    pub sso_start_url: Option<String>,
-    pub sso_region: Option<String>,
+    pub sso_start_url: Option<StartUrl>,
+    pub sso_region: Option<Region>,
     pub retry_interval: Option<jiff::SignedDuration>,
     pub create_token_retry_threshold: Option<u64>,
     pub create_token_lock_decay: Option<jiff::SignedDuration>,
@@ -160,8 +161,8 @@ mod tests {
     fn created(dir: &TempDir, start_url: &str, region: &str) -> PathBuf {
         let config_dir = dir.join("cfg");
         let mut args = inputs(&config_dir);
-        args.sso_start_url = Some(start_url.to_string());
-        args.sso_region = Some(region.to_string());
+        args.sso_start_url = Some(start_url.parse().unwrap());
+        args.sso_region = Some(region.parse().unwrap());
         args.cache_backend = Some(CacheBackend::File);
         exec_init(args).expect("initial create should succeed");
         config_dir
@@ -199,12 +200,12 @@ mod tests {
         let dir = TempDir::new("init-required");
 
         let mut only_url = inputs(&dir.join("a"));
-        only_url.sso_start_url = Some("https://a.awsapps.com/start".to_string());
+        only_url.sso_start_url = Some("https://a.awsapps.com/start".parse().unwrap());
         assert!(exec_init(only_url).is_err(), "a region is also needed");
         assert!(!dir.join("a").exists(), "nothing should have been created");
 
         let mut only_region = inputs(&dir.join("b"));
-        only_region.sso_region = Some("eu-west-2".to_string());
+        only_region.sso_region = Some("eu-west-2".parse().unwrap());
         assert!(
             exec_init(only_region).is_err(),
             "a start url is also needed"
@@ -218,7 +219,7 @@ mod tests {
         let config_dir = created(&dir, "https://a.awsapps.com/start", "eu-west-2");
 
         let mut args = inputs(&config_dir);
-        args.sso_region = Some("us-east-1".to_string());
+        args.sso_region = Some("us-east-1".parse().unwrap());
         exec_init(args).expect("a dry run reports success");
 
         assert_eq!(
@@ -235,7 +236,7 @@ mod tests {
 
         let mut args = inputs(&config_dir);
         args.update = true;
-        args.sso_region = Some("us-east-1".to_string());
+        args.sso_region = Some("us-east-1".parse().unwrap());
         exec_init(args).expect("update should succeed");
 
         let config = config_at(&config_dir);
@@ -320,8 +321,8 @@ mod tests {
 
         let mut args = inputs(&config_dir);
         args.recreate = true;
-        args.sso_start_url = Some("https://b.awsapps.com/start".to_string());
-        args.sso_region = Some("ap-south-1".to_string());
+        args.sso_start_url = Some("https://b.awsapps.com/start".parse().unwrap());
+        args.sso_region = Some("ap-south-1".parse().unwrap());
         args.cache_backend = Some(CacheBackend::File);
         exec_init(args).expect("recreate should succeed");
 
@@ -360,8 +361,8 @@ mod tests {
         let mut args = inputs(&config_dir);
         args.update = true;
         args.recreate = true;
-        args.sso_start_url = Some("https://b.awsapps.com/start".to_string());
-        args.sso_region = Some("ap-south-1".to_string());
+        args.sso_start_url = Some("https://b.awsapps.com/start".parse().unwrap());
+        args.sso_region = Some("ap-south-1".parse().unwrap());
 
         assert!(exec_init(args).is_err(), "the two flags are exclusive");
     }
@@ -373,7 +374,7 @@ mod tests {
 
         let mut args = inputs(&dir.join("empty"));
         args.update = true;
-        args.sso_region = Some("eu-west-2".to_string());
+        args.sso_region = Some("eu-west-2".parse().unwrap());
 
         assert!(exec_init(args).is_err(), "there is nothing to update");
     }

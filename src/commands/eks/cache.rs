@@ -1,6 +1,6 @@
 use super::remove_stale_files;
+use crate::common::{AccountId, ClusterName, Region, Role};
 use crate::utils::private_fs;
-use aws_config::Region;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use std::fs;
@@ -26,10 +26,10 @@ pub struct CacheManager {
 }
 
 pub struct CacheManagerInputs<'a> {
-    pub account_id: &'a str,
-    pub role: &'a str,
+    pub account_id: &'a AccountId,
+    pub role: &'a Role,
     pub region: &'a Region,
-    pub cluster: &'a str,
+    pub cluster: &'a ClusterName,
     pub cache_dir: &'a Path,
 }
 
@@ -101,14 +101,24 @@ mod tests {
         )
     }
 
-    fn manager(cache_dir: &Path) -> CacheManager {
+    fn manager_for(
+        account: &str,
+        role: &str,
+        region: &str,
+        cluster: &str,
+        cache_dir: &Path,
+    ) -> CacheManager {
         CacheManager::new(&CacheManagerInputs {
-            account_id: "111111111111",
-            role: "Admin",
-            region: &Region::new("eu-west-2"),
-            cluster: "mycluster",
+            account_id: &account.parse().unwrap(),
+            role: &role.parse().unwrap(),
+            region: &region.parse().unwrap(),
+            cluster: &cluster.parse().unwrap(),
             cache_dir,
         })
+    }
+
+    fn manager(cache_dir: &Path) -> CacheManager {
+        manager_for("111111111111", "Admin", "eu-west-2", "mycluster", cache_dir)
     }
 
     /// `touch -t` is POSIX and takes a local-time stamp, so the timestamp is formatted here
@@ -186,20 +196,8 @@ mod tests {
     #[test]
     fn different_clusters_use_different_files() {
         let dir = TempDir::new("eks-distinct");
-        let a = CacheManager::new(&CacheManagerInputs {
-            account_id: "111111111111",
-            role: "Admin",
-            region: &Region::new("eu-west-2"),
-            cluster: "one",
-            cache_dir: dir.path(),
-        });
-        let b = CacheManager::new(&CacheManagerInputs {
-            account_id: "111111111111",
-            role: "Admin",
-            region: &Region::new("eu-west-2"),
-            cluster: "two",
-            cache_dir: dir.path(),
-        });
+        let a = manager_for("111111111111", "Admin", "eu-west-2", "one", dir.path());
+        let b = manager_for("111111111111", "Admin", "eu-west-2", "two", dir.path());
 
         assert_ne!(a.cache_path, b.cache_path);
     }
@@ -214,13 +212,7 @@ mod tests {
             ("111111111111", "Admin", "us-east-1", "mycluster"),
             ("111111111111", "Admin", "eu-west-2", "other"),
         ] {
-            let other = CacheManager::new(&CacheManagerInputs {
-                account_id: account,
-                role,
-                region: &Region::new(region.to_string()),
-                cluster,
-                cache_dir: dir.path(),
-            });
+            let other = manager_for(account, role, region, cluster, dir.path());
             assert_ne!(
                 base.cache_path, other.cache_path,
                 "{account}/{role}/{region}/{cluster} should not share a file"

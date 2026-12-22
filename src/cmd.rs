@@ -1,8 +1,11 @@
 use crate::aws_sso::config::CacheBackend;
 use crate::commands::eks::{ContextName, Namespace};
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use crate::common::{self, AccountId, ClusterName, Region, Role, StartUrl};
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use jiff::SignedDuration;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 /// AWS-Auth: A CLI tool for AWS authentication and credential management
 ///
@@ -101,17 +104,46 @@ impl EvalShell {
     pub const NATIVE: EvalShell = EvalShell::Sh;
 }
 
-fn validate_account_id(s: &str) -> Result<String, String> {
-    if s.len() != 12 {
-        return Err(format!(
-            "AWS Account ID must be exactly 12 digits, got {}",
-            s.len()
-        ));
+/// Each item once, in the order first given, so a batch never targets the same thing twice.
+/// Clap only collects repeated values into a `Vec`, so the whole comma-separated list is taken
+/// as one value and split here, where the repeats can be seen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unique<T>(Vec<T>);
+
+impl<T> std::ops::Deref for Unique<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
     }
-    if !s.chars().all(|c| c.is_ascii_digit()) {
-        return Err("AWS Account ID must contain only digits".to_string());
+}
+
+impl<'a, T> IntoIterator for &'a Unique<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
-    Ok(s.to_string())
+}
+
+impl<T> FromStr for Unique<T>
+where
+    T: FromStr + PartialEq,
+    T::Err: std::fmt::Display,
+{
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut items = Vec::new();
+        for item in s.split(',') {
+            let item = item.parse().map_err(|err| format!("{item:?}: {err}"))?;
+            if !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        Ok(Self(items))
+    }
 }
 
 /// A bare number is seconds, which keeps the values the old `--*-seconds` flags took working.
@@ -125,23 +157,6 @@ fn parse_duration(s: &str) -> Result<SignedDuration, String> {
         .map_err(|err| {
             format!("expected a duration such as 30s, 5m, 2h or 1d (or plain seconds): {err}")
         })
-}
-
-/// AWS's own partition patterns list the known prefixes, so they would reject a region launched
-/// after them; this checks only the shape every region shares, such as eu-west-2 or us-gov-west-1.
-fn parse_region(s: &str) -> Result<String, String> {
-    let mut parts: Vec<&str> = s.split('-').collect();
-    let number = parts.pop().unwrap_or_default();
-    let words_valid = parts.len() >= 2
-        && parts
-            .iter()
-            .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()));
-    let number_valid = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    if words_valid && number_valid {
-        Ok(s.to_string())
-    } else {
-        Err("expected a region such as eu-west-2 or us-gov-west-1".to_string())
-    }
 }
 
 fn parse_eks_expiry(s: &str) -> Result<SignedDuration, String> {
@@ -158,22 +173,85 @@ fn parse_context_name(s: &str) -> Result<ContextName, String> {
     s.to_ascii_lowercase().parse()
 }
 
-#[derive(Args, Clone)]
+/// Clap derives `Args` only for structs, so an enum of what the flags mean is filled through
+/// the struct clap derives for them and converted with `TryFrom`, failing as a usage error.
+macro_rules! args_via {
+    ($target:ty, $input:ty) => {
+        impl FromArgMatches for $target {
+            fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+                <$input>::from_arg_matches(matches)?.try_into()
+            }
+
+            fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+                *self = Self::from_arg_matches(matches)?;
+                Ok(())
+            }
+        }
+
+        impl Args for $target {
+            fn group_id() -> Option<clap::Id> {
+                <$input>::group_id()
+            }
+
+            fn augment_args(command: clap::Command) -> clap::Command {
+                <$input>::augment_args(command)
+            }
+
+            fn augment_args_for_update(command: clap::Command) -> clap::Command {
+                <$input>::augment_args_for_update(command)
+            }
+        }
+    };
+}
+
+#[derive(Args)]
 #[group(required = true, multiple = true)]
-pub struct AssumeInput {
+struct AssumeInput {
     /// AWS Account ID to authenticate against (must be 12 digits)
-    #[arg(short = ARG_SHORT_ACCOUNT, long, requires="role", conflicts_with="alias", value_parser=validate_account_id)]
-    pub account: Option<String>,
+    #[arg(short = ARG_SHORT_ACCOUNT, long, requires="role", conflicts_with="alias")]
+    account: Option<AccountId>,
 
     /// AWS IAM Role to assume during authentication
     #[arg(short = ARG_SHORT_ROLE, long, requires="account", conflicts_with="alias")]
-    pub role: Option<String>,
+    role: Option<Role>,
 
     /// Predefined alias for an account and role combination
     /// Use instead of specifying account and role separately
     #[arg(short = ARG_SHORT_ALIAS, long, conflicts_with="account", conflicts_with="role")]
-    pub alias: Option<String>,
+    alias: Option<common::Alias>,
 }
+
+/// Who to sign in as: an account and role given directly, or an alias naming both.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssumeTarget {
+    Direct { account: AccountId, role: Role },
+    Alias(common::Alias),
+}
+
+impl TryFrom<AssumeInput> for AssumeTarget {
+    type Error = clap::Error;
+
+    fn try_from(input: AssumeInput) -> Result<Self, Self::Error> {
+        match input {
+            AssumeInput {
+                account: Some(account),
+                role: Some(role),
+                alias: None,
+            } => Ok(Self::Direct { account, role }),
+            AssumeInput {
+                account: None,
+                role: None,
+                alias: Some(alias),
+            } => Ok(Self::Alias(alias)),
+            _ => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                "give --account with --role, or --alias\n",
+            )),
+        }
+    }
+}
+
+args_via!(AssumeTarget, AssumeInput);
 
 /// Where aws-auth keeps its configuration
 #[derive(Args)]
@@ -257,15 +335,15 @@ pub struct ListSessionArgs {
 #[derive(Args)]
 pub struct AssumeRoleArgs {
     #[command(flatten)]
-    pub assume_input: AssumeInput,
+    pub target: AssumeTarget,
 
     #[command(flatten)]
     pub session: RoleSessionArgs,
 
     /// AWS region to use for operations
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
-    pub region: String,
+    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
+    pub region: Region,
 }
 
 /// How a listing is printed
@@ -297,11 +375,11 @@ pub enum Commands {
     Init {
         /// SSO start URL for AWS Identity Center (e.g., https://my-company.awsapps.com/start)
         #[arg(long)]
-        sso_start_url: Option<String>,
+        sso_start_url: Option<StartUrl>,
 
         /// AWS region where the SSO service is hosted (e.g., us-east-1)
-        #[arg(long, value_parser = parse_region)]
-        sso_region: Option<String>,
+        #[arg(long)]
+        sso_region: Option<Region>,
 
         /// Interval between retry attempts, such as 5s or 1m (plain numbers are seconds)
         /// Default: 5s
@@ -462,11 +540,10 @@ impl CoreCommands {
     }
 }
 
-/// Selects an EKS cluster by account, role, cluster and region, or by a saved context
 #[derive(Args)]
-pub struct EksTargetArgs {
+struct ClusterTargetInput {
     #[command(flatten)]
-    pub assume_input: AssumeInput,
+    assume_input: AssumeInput,
 
     /// Saved EKS context to use instead of account, role, cluster, region and SSO cache dir
     /// Manage contexts with aws-auth eks context
@@ -477,16 +554,64 @@ pub struct EksTargetArgs {
         conflicts_with_all = ["account", "role", "alias", "cluster", "region", "sso_cache_dir"],
         value_parser = parse_context_name
     )]
-    pub context: Option<ContextName>,
+    context: Option<ContextName>,
 
     /// Name of the EKS cluster
     #[arg(short = ARG_SHORT_CLUSTER, long, required_unless_present = "context")]
-    pub cluster: Option<String>,
+    cluster: Option<ClusterName>,
 
     /// AWS region of the EKS cluster
     /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
-    pub region: String,
+    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
+    region: Region,
+}
+
+/// An EKS cluster named by a saved context, or given by who to sign in as, its name and region.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClusterTarget {
+    Context(ContextName),
+    Direct {
+        assume: AssumeTarget,
+        cluster: ClusterName,
+        region: Region,
+    },
+}
+
+impl TryFrom<ClusterTargetInput> for ClusterTarget {
+    type Error = clap::Error;
+
+    fn try_from(input: ClusterTargetInput) -> Result<Self, Self::Error> {
+        match input {
+            ClusterTargetInput {
+                context: Some(name),
+                cluster: None,
+                ..
+            } => Ok(Self::Context(name)),
+            ClusterTargetInput {
+                assume_input,
+                context: None,
+                cluster: Some(cluster),
+                region,
+            } => Ok(Self::Direct {
+                assume: assume_input.try_into()?,
+                cluster,
+                region,
+            }),
+            _ => Err(clap::Error::raw(
+                ErrorKind::MissingRequiredArgument,
+                "give --cluster, or --context\n",
+            )),
+        }
+    }
+}
+
+args_via!(ClusterTarget, ClusterTargetInput);
+
+/// Selects an EKS cluster by account, role, cluster and region, or by a saved context
+#[derive(Args)]
+pub struct EksTargetArgs {
+    #[command(flatten)]
+    pub cluster: ClusterTarget,
 
     #[command(flatten)]
     pub session: RoleSessionArgs,
@@ -584,7 +709,7 @@ pub enum EksContext {
 
         /// Name of the EKS cluster
         #[arg(short = ARG_SHORT_CLUSTER, long)]
-        cluster: String,
+        cluster: ClusterName,
 
         /// Default namespace for kubeconfigs generated from this context
         #[arg(short = ARG_SHORT_NAMESPACE, long)]
@@ -695,15 +820,15 @@ pub enum Alias {
         config: ConfigDirArgs,
 
         /// Name of the alias to create or update
-        alias: String,
+        alias: common::Alias,
 
         /// AWS Account ID to associate with this alias (12 digits)
-        #[arg(short = ARG_SHORT_ACCOUNT, long, value_parser=validate_account_id)]
-        account: String,
+        #[arg(short = ARG_SHORT_ACCOUNT, long)]
+        account: AccountId,
 
         /// AWS IAM Role name to associate with this alias
         #[arg(short = ARG_SHORT_ROLE, long)]
-        role: String,
+        role: Role,
 
         /// Replace existing alias if one exists with the same name
         /// Default: false (prevents accidental overwrites)
@@ -719,7 +844,7 @@ pub enum Alias {
         config: ConfigDirArgs,
 
         /// Name of the alias to remove
-        alias: String,
+        alias: common::Alias,
     },
 
     /// Display configured aliases
@@ -768,8 +893,8 @@ pub enum Sso {
         session: ListSessionArgs,
 
         /// AWS Account ID to list roles for (12 digits)
-        #[arg(short = ARG_SHORT_ACCOUNT, long, value_parser=validate_account_id)]
-        account: String,
+        #[arg(short = ARG_SHORT_ACCOUNT, long)]
+        account: AccountId,
 
         /// Optional formatting arguments for the output
         #[clap(flatten)]
@@ -797,26 +922,26 @@ pub enum OutputMode {
 pub struct BatchArgs {
     /// AWS Account IDs to target (comma-separated list)
     /// Ignored when using aliases or regex filters
-    #[arg(short = ARG_SHORT_ACCOUNT, long, value_delimiter = ',')]
-    pub account_ids: Option<Vec<String>>,
+    #[arg(short = ARG_SHORT_ACCOUNT, long)]
+    pub account_ids: Option<Unique<AccountId>>,
 
     /// IAM roles to attempt in priority order (comma-separated list)
     /// First successful role will be used for operations
-    #[arg(short = ARG_SHORT_ROLE, long, value_delimiter = ',')]
-    pub role_order: Option<Vec<String>>,
+    #[arg(short = ARG_SHORT_ROLE, long)]
+    pub role_order: Option<Unique<Role>>,
 
     /// Target accounts by configured aliases (comma-separated list)
-    #[arg(short = ARG_SHORT_ALIAS, long, value_delimiter = ',')]
-    pub aliases: Option<Vec<String>>,
+    #[arg(short = ARG_SHORT_ALIAS, long)]
+    pub aliases: Option<Unique<common::Alias>>,
 
     /// Filter accounts by name using regular expression pattern
     #[arg(short = ARG_SHORT_ACCOUNT_FILTER_REGEX, long)]
     pub account_filter_regex: Option<String>,
 
-    /// AWS region for operations
-    /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, value_parser = parse_region, default_value_t=String::from("eu-west-2"))]
-    pub region: String,
+    /// AWS region/s for operations (comma-separated list)
+    /// Default: [eu-west-2]
+    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
+    pub regions: Unique<Region>,
 
     /// Number of concurrent operations to perform (at least 1)
     /// Default: 1 (sequential processing)
@@ -925,29 +1050,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn twelve_digit_account_ids_are_accepted() {
-        assert_eq!(validate_account_id("111111111111").unwrap(), "111111111111");
-        assert_eq!(validate_account_id("000000000000").unwrap(), "000000000000");
-    }
-
-    #[test]
-    fn the_wrong_length_is_rejected() {
-        assert!(validate_account_id("11111111111").is_err(), "eleven digits");
-        assert!(
-            validate_account_id("1111111111111").is_err(),
-            "thirteen digits"
-        );
-        assert!(validate_account_id("").is_err(), "empty");
-    }
-
-    #[test]
-    fn non_digits_are_rejected() {
-        assert!(validate_account_id("11111111111a").is_err());
-        assert!(validate_account_id("1111 11111111").is_err());
-        assert!(validate_account_id("-11111111111").is_err());
-    }
-
-    #[test]
     fn a_duration_takes_friendly_iso_or_plain_seconds() {
         assert_eq!(parse_duration("3h"), Ok(SignedDuration::from_hours(3)));
         assert_eq!(parse_duration("30m"), Ok(SignedDuration::from_mins(30)));
@@ -964,39 +1066,63 @@ mod tests {
     }
 
     #[test]
-    fn regions_of_every_partition_are_accepted() {
-        for region in [
-            "eu-west-2",
-            "ap-southeast-7",
-            "mx-central-1",
-            "cn-north-1",
-            "us-gov-west-1",
-            "us-iso-east-1",
-            "us-isob-east-1",
-            "eu-isoe-west-1",
-            "us-isof-south-1",
-            "eusc-de-east-1",
-        ] {
-            assert_eq!(parse_region(region).as_deref(), Ok(region));
-        }
+    fn a_repeated_item_is_kept_once_in_its_first_position() {
+        let regions: Unique<Region> = "eu-west-2,us-east-1,eu-west-2".parse().unwrap();
+        let regions: Vec<&str> = regions.iter().map(Region::as_str).collect();
+        assert_eq!(regions, ["eu-west-2", "us-east-1"]);
     }
 
     #[test]
-    fn malformed_regions_are_rejected() {
-        for region in [
-            "",
-            "eu-west2",
-            "euwest-2",
-            "eu-west-",
-            "eu--2",
-            "-eu-west-2",
-            "EU-WEST-2",
-            "eu-west-2 ",
-            "eu-west-2a",
-            "x'; touch oops; '",
-        ] {
-            assert!(parse_region(region).is_err(), "{region:?}");
-        }
+    fn one_malformed_item_rejects_the_list() {
+        assert!("eu-west-2,eu-west2".parse::<Unique<Region>>().is_err());
+        assert!(
+            "eu-west-2,".parse::<Unique<Region>>().is_err(),
+            "trailing comma"
+        );
+    }
+
+    #[test]
+    fn every_batch_list_drops_repeats() {
+        let batch = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Commands::Batch {
+                subcommand: Batch::Exec { batch, .. },
+            } => batch,
+            _ => unreachable!("a batch command was parsed"),
+        };
+
+        let by_account = batch(&[
+            "aws-auth",
+            "batch",
+            "exec",
+            "-a",
+            "111111111111,222222222222,111111111111",
+            "-r",
+            "Admin,ReadOnly,Admin",
+            "-R",
+            "eu-west-2,eu-west-2",
+            "--",
+            "true",
+        ]);
+        let accounts: Vec<&str> = by_account
+            .account_ids
+            .iter()
+            .flatten()
+            .map(AccountId::as_str)
+            .collect();
+        assert_eq!(accounts, ["111111111111", "222222222222"]);
+        assert_eq!(*by_account.role_order.unwrap(), ["Admin", "ReadOnly"]);
+        assert_eq!(by_account.regions.len(), 1);
+
+        let by_alias = batch(&[
+            "aws-auth",
+            "batch",
+            "exec",
+            "-A",
+            "prod,np,prod",
+            "--",
+            "true",
+        ]);
+        assert_eq!(*by_alias.aliases.unwrap(), ["prod", "np"]);
     }
 
     #[test]
@@ -1168,12 +1294,17 @@ mod tests {
         let Eks::Token { token } = eks_command(parse_eks_target("token", &target).unwrap()) else {
             panic!("expected eks token");
         };
-        let target = token.target;
-        assert_eq!(target.assume_input.account.as_deref(), Some("111111111111"));
-        assert_eq!(target.assume_input.role.as_deref(), Some("Admin"));
-        assert_eq!(target.region, "eu-west-1");
-        assert_eq!(target.cluster.as_deref(), Some("prod"));
-        assert_eq!(target.context, None);
+        assert_eq!(
+            token.target.cluster,
+            ClusterTarget::Direct {
+                assume: AssumeTarget::Direct {
+                    account: "111111111111".parse().unwrap(),
+                    role: "Admin".parse().unwrap(),
+                },
+                cluster: "prod".parse().unwrap(),
+                region: "eu-west-1".parse().unwrap(),
+            }
+        );
     }
 
     #[test]
@@ -1313,8 +1444,8 @@ mod tests {
             panic!("expected kubeconfig");
         };
         assert_eq!(
-            target.context.map(|name| name.to_string()).as_deref(),
-            Some("np")
+            target.cluster,
+            ClusterTarget::Context("np".parse().unwrap())
         );
     }
 
@@ -1344,10 +1475,11 @@ mod tests {
 
     /// The batch commands take list forms of concepts the single-account commands take one of,
     /// so one letter covers each of these families rather than one long flag.
-    const SHORT_FLAG_FAMILIES: [&[&str]; 3] = [
+    const SHORT_FLAG_FAMILIES: [&[&str]; 4] = [
         &["account", "account-ids"],
         &["role", "role-order"],
         &["alias", "aliases"],
+        &["region", "regions"],
     ];
 
     fn same_family(one: &str, other: &str) -> bool {

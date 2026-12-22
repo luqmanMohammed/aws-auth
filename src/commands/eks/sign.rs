@@ -1,3 +1,4 @@
+use crate::common::ClusterName;
 use aws_config::Region;
 use aws_sdk_ssooidc::config::Credentials;
 use aws_sigv4::http_request::{
@@ -48,7 +49,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub fn generate_eks_token(
     credentials: &Credentials,
     region: &Region,
-    cluster_name: &str,
+    cluster_name: &ClusterName,
     expires_in: Option<&SignedDuration>,
 ) -> Result<K8sExecCredentials> {
     let expires_in = expires_in.unwrap_or(&DEFAULT_EXPIRY);
@@ -80,7 +81,7 @@ pub fn generate_eks_token(
     let request = SignableRequest::new(
         "GET",
         &uri,
-        vec![(K8S_AWS_ID_HEADER, cluster_name)].into_iter(),
+        vec![(K8S_AWS_ID_HEADER, cluster_name.as_str())].into_iter(),
         aws_sigv4::http_request::SignableBody::Bytes(&[]),
     )?;
 

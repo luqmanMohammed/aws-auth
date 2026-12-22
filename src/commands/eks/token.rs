@@ -1,7 +1,6 @@
 use super::cache::{CacheManager, CacheManagerInputs};
 use super::context_manager::Cluster;
 use super::{Error, sign};
-use aws_config::Region;
 use aws_sdk_ssooidc::config::Credentials;
 use jiff::SignedDuration;
 use std::path::Path;
@@ -16,12 +15,11 @@ pub fn exec_token<F>(credential_resolver: F, inputs: TokenInputs<'_>) -> Result<
 where
     F: FnOnce() -> Result<Credentials, Error>,
 {
-    let region = Region::new(inputs.cluster.region.clone());
     let cache_manager = CacheManager::new(&CacheManagerInputs {
         account_id: &inputs.cluster.account,
         role: &inputs.cluster.role,
         cluster: &inputs.cluster.name,
-        region: &region,
+        region: &inputs.cluster.region,
         cache_dir: inputs.eks_cache_dir,
     });
 
@@ -32,7 +30,7 @@ where
 
         let exec_credential = sign::generate_eks_token(
             &credentials,
-            &region,
+            &inputs.cluster.region.to_sdk(),
             &inputs.cluster.name,
             inputs.expiry.as_ref(),
         )?;

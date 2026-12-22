@@ -10,7 +10,6 @@ use std::path::Path;
 use crate::aws::sso::LazySsoSdkAdapter;
 use crate::utils::lockout::Lockout;
 use auth::AuthManager;
-use aws_config::Region;
 use cache::CacheRefMut;
 use config::{AwsSsoConfig, UnverifiedSsoConfig};
 use directory::DirectoryCache;
@@ -45,9 +44,9 @@ fn build_aws_sso_manager<'a>(
     });
 
     let manager = AwsSsoManager::new(
-        LazySsoSdkAdapter::new(Region::new(config.sso_region().to_string())),
+        LazySsoSdkAdapter::new(config.sso_region().to_sdk()),
         cache_manager,
-        config.start_url(),
+        config.start_url().clone(),
         config.retry_interval(),
         None,
         handle_cache,

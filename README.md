@@ -111,13 +111,16 @@ Every credential-taking command accepts either `-a <account-id> -r <role>` or
 | --- | --- |
 | `-C`, `--config-dir` | Config directory. Also read from `AWS_AUTH_CONFIG_DIR`. Defaults to `~/.aws-auth` |
 | `--sso-cache-dir` | Where the SSO session is cached. Defaults to the config directory |
-| `-R`, `--region` | AWS region for the credentials. Defaults to `eu-west-2` |
+| `-R`, `--region` | AWS region for the credentials. Defaults to `eu-west-2`. `batch` takes a list instead, as `--regions` |
 | `-t`, `--refresh-sts-token` | Ignore the cached role credentials and fetch new ones |
 | `-i`, `--ignore-cache` | Ignore every cache, including the SSO client registration, forcing a new device authorization |
 
 `sso` listings and `batch` take `--refresh-list` to refetch the cached account list while
 keeping the current sign-in; `-i` refetches it too. `--help` on any subcommand lists the rest,
-and a short flag means the same long flag in every command.
+and a short flag means the same long flag in every command, or its list form in `batch`.
+
+Account IDs (12 digits), regions (such as `eu-west-2` or `us-gov-west-1`) and EKS cluster
+names are checked as they are parsed, so a typo fails before anything signs in.
 
 ### eval
 
@@ -252,12 +255,19 @@ aws-auth batch exec -a 111111111111,222222222222 -r AdminRole -- aws s3 ls
 aws-auth batch exec -A prod,staging -- aws s3 ls
 aws-auth batch exec -f '^prod-' -r AdminRole -- aws s3 ls
 
+# every account in each of several regions
+aws-auth batch exec -A prod,staging -R eu-west-2,us-east-1 -- aws ec2 describe-vpcs
+
 # stop dispatching accounts once one of them fails
 aws-auth batch exec -F -A prod,staging -- ./migrate.sh
 ```
 
-Each child additionally gets `AWS_ACCOUNT_ID`. Accounts that resolve under no role are
-reported on stderr, and the command fails if none resolved at all. `-d` adds progress
+`-a`, `-r`, `-A` and `-R` each take one comma-separated list, given once; a repeated entry
+is dropped, keeping the first. With several regions every account runs once per region, and
+each run is named `<account>-<region>` in the output below.
+
+Each child additionally gets `AWS_ACCOUNT_ID` and `AWS_REGION`. Accounts that resolve under no
+role are reported on stderr, and the command fails if none resolved at all. `-d` adds progress
 logging.
 
 `-m`, `--output-mode` sets what reaches the terminal. Children's stdout stays on stdout and
@@ -266,8 +276,8 @@ their stderr on stderr, except in `json` mode, where both go into the line on st
 
 | Mode | Shows |
 | --- | --- |
-| `group` (default) | Each account's output in one block once it finishes, under a `==> <account> (<role>) ok` header on stderr, so accounts never interleave |
-| `tag` | Every line as it arrives, prefixed with `[<account>]` |
+| `group` (default) | Each account's output in one block once it finishes, under a `==> <account>-<region> (<role>) ok` header on stderr, so accounts never interleave |
+| `tag` | Every line as it arrives, prefixed with `[<account>-<region>]` |
 | `json` | One JSON object per line on stdout for each account once it finishes, with its role, result and output |
 | `raw` | Children share the terminal and its stdin, unprefixed; best with `-p 1` for interactive commands |
 | `none` | Nothing but aws-auth's own warnings |
@@ -275,15 +285,15 @@ their stderr on stderr, except in `json` mode, where both go into the line on st
 A `json` line looks like this:
 
 ```json
-{"name":"111111111111","start":{"role":"AdminRole"},"end":{"status":"ok","exitCode":0},"stdout":"…","stderr":""}
+{"name":"111111111111-eu-west-2","start":{"accountId":"111111111111","region":"eu-west-2","role":"AdminRole"},"end":{"status":"ok","exitCode":0},"stdout":"…","stderr":""}
 ```
 
-`-D <dir>` also saves each account's output to `<account>-stdout.log` /
-`<account>-stderr.log`, with any mode but `raw`, and adds a line per account to
-`<dir>/results.jsonl`:
+`-D <dir>` also saves each account's output to `<account>-<region>-stdout.log` /
+`<account>-<region>-stderr.log`, with any mode but `raw`, and adds a line per account and
+region to `<dir>/results.jsonl`:
 
 ```json
-{"accountId":"111111111111","role":"AdminRole","status":"failed","exitCode":3,"stdout":"111111111111-stdout.log","stderr":"111111111111-stderr.log"}
+{"accountId":"111111111111","region":"eu-west-2","role":"AdminRole","status":"failed","exitCode":3,"stdout":"111111111111-eu-west-2-stdout.log","stderr":"111111111111-eu-west-2-stderr.log"}
 ```
 
 `status` is `ok`, `failed`, `skipped` or `unresolved`. `role`, `exitCode`, `error` and the log
@@ -385,7 +395,7 @@ you pass and keeps the rest, and `aws-auth init --recreate` starts over.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--sso-start-url` | required for a new config | Your Identity Center portal URL |
+| `--sso-start-url` | required for a new config | Your Identity Center portal URL, starting `https://` |
 | `--sso-region` | required for a new config | The region Identity Center is hosted in |
 | `--retry-interval` | `5s` | How long to wait between polls while a device authorization is pending |
 | `--create-token-retry-threshold` | `5` | Consecutive failed authorizations before aws-auth locks (see [Rate limiting](#rate-limiting)); `0` disables locking |
@@ -412,6 +422,10 @@ The config directory holds:
 | `sso-directory.json` | Listed accounts and roles, cleared by `aws-auth logout` |
 | `aws-sso-create-token-lock.json` | The [rate-limiting](#rate-limiting) lock |
 | `eks/` | `tokens/` for the token cache, `contexts/` for context kubeconfigs, `exec/` for the kubeconfig of a running `eks exec` |
+
+Account IDs, regions, cluster names and the start URL in these files are checked when they
+are read, the same as on the command line, so a hand-edited file holding a malformed one fails
+to load with the reason.
 
 ## Keyring-protected cache
 

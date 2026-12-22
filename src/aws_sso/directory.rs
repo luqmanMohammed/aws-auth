@@ -1,3 +1,4 @@
+use crate::common::{AccountId, StartUrl};
 use crate::utils::expiring::{Expiring, ExpiringFile};
 use aws_sdk_sso::types::{AccountInfo, RoleInfo};
 use jiff::SignedDuration;
@@ -79,15 +80,15 @@ impl From<CachedRole> for RoleInfo {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct SsoDirectory {
-    start_url: String,
+    start_url: StartUrl,
     accounts: Option<Vec<CachedAccount>>,
-    roles: HashMap<String, Vec<CachedRole>>,
+    roles: HashMap<AccountId, Vec<CachedRole>>,
 }
 
 impl SsoDirectory {
-    fn new(start_url: &str) -> Self {
+    fn new(start_url: &StartUrl) -> Self {
         Self {
-            start_url: start_url.to_string(),
+            start_url: start_url.clone(),
             accounts: None,
             roles: HashMap::new(),
         }
@@ -98,15 +99,15 @@ impl SsoDirectory {
 /// listing, so the whole directory is refetched together once it lapses.
 pub struct DirectoryCache {
     file: ExpiringFile<SsoDirectory>,
-    start_url: String,
+    start_url: StartUrl,
     ttl: SignedDuration,
 }
 
 impl DirectoryCache {
-    pub fn new(cache_dir: &Path, start_url: &str, ttl: SignedDuration) -> Self {
+    pub fn new(cache_dir: &Path, start_url: &StartUrl, ttl: SignedDuration) -> Self {
         Self {
             file: ExpiringFile::new(cache_dir.join(DIRECTORY_FILE_NAME)),
-            start_url: start_url.to_string(),
+            start_url: start_url.clone(),
             ttl,
         }
     }
@@ -142,7 +143,7 @@ impl DirectoryCache {
         Some(accounts.into_iter().map(AccountInfo::from).collect())
     }
 
-    pub fn roles(&self, account_id: &str) -> Option<Vec<RoleInfo>> {
+    pub fn roles(&self, account_id: &AccountId) -> Option<Vec<RoleInfo>> {
         let roles = self.load()?.into_data().roles.remove(account_id)?;
         Some(roles.into_iter().map(RoleInfo::from).collect())
     }
@@ -153,10 +154,10 @@ impl DirectoryCache {
         });
     }
 
-    pub fn record_roles(&self, account_id: &str, roles: &[RoleInfo], fresh: bool) {
+    pub fn record_roles(&self, account_id: &AccountId, roles: &[RoleInfo], fresh: bool) {
         self.record(fresh, |directory| {
             directory.roles.insert(
-                account_id.to_string(),
+                account_id.clone(),
                 roles.iter().map(CachedRole::from).collect(),
             );
         });
@@ -176,7 +177,11 @@ mod tests {
     const START_URL: &str = "https://example.awsapps.com/start";
 
     fn cache(dir: &TempDir, start_url: &str) -> DirectoryCache {
-        DirectoryCache::new(dir.path(), start_url, SignedDuration::from_hours(1))
+        DirectoryCache::new(
+            dir.path(),
+            &start_url.parse().unwrap(),
+            SignedDuration::from_hours(1),
+        )
     }
 
     fn on_disk(dir: &TempDir) -> serde_json::Value {
@@ -189,6 +194,10 @@ mod tests {
             .account_name(format!("{id}-name"))
             .email_address(format!("{id}@example.com"))
             .build()
+    }
+
+    fn id(account_id: &str) -> AccountId {
+        account_id.parse().unwrap()
     }
 
     fn role(account_id: &str, name: &str) -> RoleInfo {
@@ -210,24 +219,28 @@ mod tests {
     fn nothing_is_cached_until_recorded() {
         let dir = TempDir::new("directory-empty");
         assert!(cache(&dir, START_URL).accounts().is_none());
-        assert!(cache(&dir, START_URL).roles("1").is_none());
+        assert!(cache(&dir, START_URL).roles(&id("111111111111")).is_none());
     }
 
     #[test]
     fn recorded_accounts_and_roles_read_back_unchanged() {
         let dir = TempDir::new("directory-roundtrip");
         cache(&dir, START_URL).record_accounts(&[account("1"), account("2")], false);
-        cache(&dir, START_URL).record_roles("1", &[role("1", "admin")], false);
+        cache(&dir, START_URL).record_roles(
+            &id("111111111111"),
+            &[role("111111111111", "admin")],
+            false,
+        );
 
         assert_eq!(
             cache(&dir, START_URL).accounts(),
             Some(vec![account("1"), account("2")])
         );
         assert_eq!(
-            cache(&dir, START_URL).roles("1"),
-            Some(vec![role("1", "admin")])
+            cache(&dir, START_URL).roles(&id("111111111111")),
+            Some(vec![role("111111111111", "admin")])
         );
-        assert!(cache(&dir, START_URL).roles("2").is_none());
+        assert!(cache(&dir, START_URL).roles(&id("222222222222")).is_none());
     }
 
     #[test]
@@ -236,11 +249,12 @@ mod tests {
         cache(&dir, START_URL).record_accounts(&[account("1")], false);
         let first = on_disk(&dir)["expires_at"].clone();
 
-        DirectoryCache::new(dir.path(), START_URL, SignedDuration::from_hours(5)).record_roles(
-            "1",
-            &[role("1", "admin")],
-            false,
-        );
+        DirectoryCache::new(
+            dir.path(),
+            &START_URL.parse().unwrap(),
+            SignedDuration::from_hours(5),
+        )
+        .record_roles(&id("111111111111"), &[role("111111111111", "admin")], false);
 
         assert_eq!(on_disk(&dir)["expires_at"], first);
         assert!(
@@ -254,10 +268,14 @@ mod tests {
         let dir = TempDir::new("directory-fresh");
         cache(&dir, START_URL).record_accounts(&[account("1")], false);
 
-        cache(&dir, START_URL).record_roles("1", &[role("1", "admin")], true);
+        cache(&dir, START_URL).record_roles(
+            &id("111111111111"),
+            &[role("111111111111", "admin")],
+            true,
+        );
 
         assert!(cache(&dir, START_URL).accounts().is_none());
-        assert!(cache(&dir, START_URL).roles("1").is_some());
+        assert!(cache(&dir, START_URL).roles(&id("111111111111")).is_some());
     }
 
     #[test]
@@ -267,7 +285,11 @@ mod tests {
 
         assert!(cache(&dir, START_URL).accounts().is_none());
 
-        cache(&dir, START_URL).record_roles("2", &[role("2", "admin")], false);
+        cache(&dir, START_URL).record_roles(
+            &id("222222222222"),
+            &[role("222222222222", "admin")],
+            false,
+        );
         assert!(
             cache(&dir, START_URL).accounts().is_none(),
             "the other start URL's accounts must not be merged in"

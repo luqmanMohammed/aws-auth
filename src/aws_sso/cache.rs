@@ -1,5 +1,6 @@
 use crate::aws_sso::config::{AwsSsoConfig, CacheBackend};
 use crate::aws_sso::types::{ClientInformation, CredentialsWrapper};
+use crate::common::{AccountId, Role, StartUrl};
 
 use aws_sdk_ssooidc::config::Credentials;
 use jiff::{SignedDuration, Timestamp};
@@ -77,7 +78,7 @@ pub trait ManageCache {
     fn get_cache_as_ref(&self) -> &Cache;
     fn get_cache_as_mut(&mut self) -> &mut Cache;
 
-    fn is_valid(&self, start_url: &str) -> bool {
+    fn is_valid(&self, start_url: &StartUrl) -> bool {
         self.get_cache_as_ref()
             .client_info
             .start_url
@@ -126,7 +127,7 @@ pub trait ManageCache {
         }
     }
 
-    fn get_session(&self, account_id: &str, role_name: &str) -> Option<&CredentialsWrapper> {
+    fn get_session(&self, account_id: &AccountId, role_name: &Role) -> Option<&CredentialsWrapper> {
         let cache_key = format!("{}-{}", account_id, role_name);
         let credentials = self.get_cache_as_ref().sessions.get(&cache_key)?;
         let expiry = credentials.expires_after?;
@@ -157,7 +158,7 @@ pub trait ManageCache {
             Some(Timestamp::now() + SignedDuration::from_secs(access_token_expires_in.into()));
     }
 
-    fn set_session(&mut self, account_id: &str, role_name: &str, credentials: Credentials) {
+    fn set_session(&mut self, account_id: &AccountId, role_name: &Role, credentials: Credentials) {
         self.get_cache_as_mut().sessions.insert(
             format!("{}-{}", account_id, role_name),
             CredentialsWrapper::from(credentials),
@@ -297,7 +298,7 @@ mod tests {
         TestCache {
             cache: Cache {
                 client_info: ClientInformation {
-                    start_url: Some("https://example.awsapps.com/start".to_string()),
+                    start_url: Some("https://example.awsapps.com/start".parse().unwrap()),
                     client_id: Some("client-id".to_string()),
                     client_secret: Some("client-secret".to_string()),
                     client_secret_expires_at: Some(client_secret_expiry),
@@ -377,8 +378,8 @@ mod tests {
     fn a_cache_for_another_start_url_is_not_valid() {
         let cache = cache_with(in_hours(24), in_hours(1), None);
 
-        assert!(cache.is_valid("https://example.awsapps.com/start"));
-        assert!(!cache.is_valid("https://other.awsapps.com/start"));
+        assert!(cache.is_valid(&"https://example.awsapps.com/start".parse().unwrap()));
+        assert!(!cache.is_valid(&"https://other.awsapps.com/start".parse().unwrap()));
     }
 
     #[test]
@@ -394,13 +395,21 @@ mod tests {
             },
         );
 
-        assert!(cache.get_session("111111111111", "Admin").is_some());
         assert!(
-            cache.get_session("111111111111", "Other").is_none(),
+            cache
+                .get_session(&"111111111111".parse().unwrap(), &"Admin".parse().unwrap())
+                .is_some()
+        );
+        assert!(
+            cache
+                .get_session(&"111111111111".parse().unwrap(), &"Other".parse().unwrap())
+                .is_none(),
             "a different role must not share a session"
         );
         assert!(
-            cache.get_session("222222222222", "Admin").is_none(),
+            cache
+                .get_session(&"222222222222".parse().unwrap(), &"Admin".parse().unwrap())
+                .is_none(),
             "a different account must not share a session"
         );
     }
@@ -419,7 +428,9 @@ mod tests {
         );
 
         assert!(
-            cache.get_session("111111111111", "Admin").is_none(),
+            cache
+                .get_session(&"111111111111".parse().unwrap(), &"Admin".parse().unwrap())
+                .is_none(),
             "a session inside the expiry buffer should not be reused"
         );
     }
@@ -439,7 +450,11 @@ mod tests {
 
         cache.clear_sessions();
 
-        assert!(cache.get_session("111111111111", "Admin").is_none());
+        assert!(
+            cache
+                .get_session(&"111111111111".parse().unwrap(), &"Admin".parse().unwrap())
+                .is_none()
+        );
         assert_eq!(cache.get_access_token(), Some("access-token"));
     }
 
@@ -457,8 +472,8 @@ mod tests {
     fn a_file_store_round_trips_through_its_directory() {
         let dir = crate::utils::test_support::TempDir::new("cache-store-file");
         let mut config = crate::aws_sso::config::UnverifiedSsoConfig::new(
-            "https://example.awsapps.com/start".to_string(),
-            "eu-west-2".to_string(),
+            "https://example.awsapps.com/start".parse().unwrap(),
+            "eu-west-2".parse().unwrap(),
         );
         config.cache_backend = Some(CacheBackend::File);
         let config = config.verify().unwrap();
