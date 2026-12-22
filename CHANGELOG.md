@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.8.0...v0.9.0) - 2026-12-22
+
+### Added
+
+- run batch exec across multiple regions with --regions
+
+### Changed
+
+- parse assume and cluster targets into enums and move the assume resolver to commands
+- parse account ids, regions, roles, aliases, cluster names and start URLs into checked types
+
+### Dependencies
+
+- *(deps)* bump softprops/action-gh-release
+
+### Documentation
+
+- document batch regions, per-region output names and checked values in the README
+
 ## [0.8.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.7.0...v0.8.0) - 2026-12-20
 
 ### Added
