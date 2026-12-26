@@ -9,10 +9,10 @@ mod token;
 
 pub use names::{ContextName, Namespace};
 
-use crate::alias_providers::build_alias_provider;
 use crate::aws::eks::{EksApi, EksSdkAdapter};
 use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
 use crate::cmd::{ClusterTarget, Eks, EksTargetArgs, RoleSessionArgs};
+use crate::commands::alias::providers::build_alias_provider;
 use crate::commands::assume::resolve_assume_identifier;
 use crate::common::ClusterName;
 use crate::utils::{private_fs, process, resolve_config_dir};

@@ -1,5 +1,5 @@
-use crate::alias_providers::ProvideAliases;
 use crate::cmd::AssumeTarget;
+use crate::commands::alias::providers::ProvideAliases;
 use crate::common::{Alias, AssumeIdentifier};
 
 #[derive(Debug)]

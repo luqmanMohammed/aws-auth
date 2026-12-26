@@ -1,6 +1,5 @@
 #![warn(unused_extern_crates)]
 
-mod alias_providers;
 mod aws;
 mod aws_sso;
 mod cmd;

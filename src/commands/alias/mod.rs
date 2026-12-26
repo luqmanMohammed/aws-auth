@@ -1,4 +1,6 @@
-use crate::alias_providers::{AliasProviderError, ProvideAliases, build_alias_provider_and_load};
+pub mod providers;
+
+use self::providers::{AliasProviderError, ProvideAliases, build_alias_provider_and_load};
 use crate::cmd::Alias;
 use crate::utils::formatters;
 use crate::utils::formatters::TabularFormatter;

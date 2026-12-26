@@ -5,9 +5,9 @@ use eval::ExecEvalInputs;
 use exec::ExecExecInputs;
 
 use crate::{
-    alias_providers,
     aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached},
     cmd::CoreCommands,
+    commands::alias::providers,
     commands::assume::resolve_assume_identifier,
     utils::{process, resolve_config_dir},
 };
@@ -35,7 +35,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
     let session = &assume_args.session;
     let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
     let mut sso_manager = build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
-    let mut alias_provider = alias_providers::build_alias_provider(&config_dir);
+    let mut alias_provider = providers::build_alias_provider(&config_dir);
     let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.target)
         .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
 

@@ -1,10 +1,10 @@
 use super::context_manager::{Cluster, ContextManager, SavedContext};
 use super::names::{ContextName, Namespace};
 use super::{Error, describe_endpoint};
-use crate::alias_providers::build_alias_provider;
 use crate::aws::eks::EksSdkAdapter;
 use crate::aws_sso::build_sso_mgr_cached;
 use crate::cmd::{EksContext, FormatArgs, OutputFormat, RoleSessionArgs};
+use crate::commands::alias::providers::build_alias_provider;
 use crate::commands::assume::resolve_assume_identifier;
 use crate::utils::formatters::{self, TabularFormatter, json::JsonFormatter, text::TextFormatter};
 use crate::utils::select;
