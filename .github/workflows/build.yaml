@@ -50,9 +50,16 @@ jobs:
         if: matrix.target != ''
         run: rustup target add ${{ matrix.target }}
 
-      - name: Install musl-tools
-        if: matrix.target != '' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # zsh and fish are for the shell script tests.
+      - name: Install musl-tools, zsh and fish
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools zsh fish
+
+      - name: Install fish
+        if: runner.os == 'macOS'
+        run: brew install fish
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
 
       # Saved from main only: a cache saved on a pull request can only be restored by that
       # pull request, yet it still counts against the repository limit and evicts main's.
@@ -72,6 +79,26 @@ jobs:
       - name: Run tests
         run: cargo test --verbose
         shell: bash
+
+      - name: Test zsh script
+        if: runner.os != 'Windows'
+        run: zsh -f scripts/tests/test.zsh
+
+      # /bin/bash is 3.2 on macOS, which the script still supports.
+      - name: Test bash script
+        if: runner.os != 'Windows'
+        run: /bin/bash --norc scripts/tests/test.bash
+
+      - name: Test fish script
+        if: runner.os != 'Windows'
+        run: fish --no-config scripts/tests/test.fish
+
+      - name: Test PowerShell 7 script
+        run: pwsh -NoProfile -File scripts/tests/test.ps1
+
+      - name: Test Windows PowerShell 5.1 script
+        if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test.ps1
 
       - name: Build
         run: |
@@ -113,47 +140,6 @@ jobs:
             ./${{ matrix.artifact }}.tar.gz
             ./${{ matrix.artifact }}.zip
           retention-days: 7
-
-  shell-scripts:
-    name: Shell scripts on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7.0.1
-
-      - name: Install zsh and fish
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh fish
-
-      - name: Install fish
-        if: runner.os == 'macOS'
-        run: brew install fish
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-
-      - name: zsh
-        if: runner.os != 'Windows'
-        run: zsh -f scripts/tests/test.zsh
-
-      # /bin/bash is 3.2 on macOS, which the script still supports.
-      - name: bash
-        if: runner.os != 'Windows'
-        run: /bin/bash --norc scripts/tests/test.bash
-
-      - name: fish
-        if: runner.os != 'Windows'
-        run: fish --no-config scripts/tests/test.fish
-
-      - name: PowerShell 7
-        run: pwsh -NoProfile -File scripts/tests/test.ps1
-
-      - name: Windows PowerShell 5.1
-        if: runner.os == 'Windows'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/test.ps1
 
   release:
     name: Create Release
