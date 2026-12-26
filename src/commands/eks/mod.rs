@@ -9,10 +9,10 @@ mod token;
 
 pub use names::{ContextName, Namespace};
 
-use crate::alias_providers::build_alias_provider;
 use crate::aws::eks::{EksApi, EksSdkAdapter};
 use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
 use crate::cmd::{ClusterTarget, Eks, EksTargetArgs, RoleSessionArgs};
+use crate::commands::alias::providers::build_alias_provider;
 use crate::commands::assume::resolve_assume_identifier;
 use crate::common::ClusterName;
 use crate::utils::{private_fs, process, resolve_config_dir};
@@ -154,13 +154,13 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
             region,
         } => {
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(&mut alias_provider, assume)
+            let identity = resolve_assume_identifier(&mut alias_provider, assume, region.as_ref())
                 .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             Ok(ResolvedTarget::Direct {
                 cluster: Cluster {
                     account: identity.account.clone(),
                     role: identity.role.clone(),
-                    region: region.clone(),
+                    region: identity.region,
                     name: cluster.clone(),
                 },
                 sso_dirs: SsoDirs::from_args(&args.session.sso.dirs).map_err(Error::SsoDirs)?,

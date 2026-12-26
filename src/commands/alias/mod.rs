@@ -1,4 +1,6 @@
-use crate::alias_providers::{AliasProviderError, ProvideAliases, build_alias_provider_and_load};
+pub mod providers;
+
+use self::providers::{AliasProviderError, ProvideAliases, build_alias_provider_and_load};
 use crate::cmd::Alias;
 use crate::utils::formatters;
 use crate::utils::formatters::TabularFormatter;
@@ -25,7 +27,7 @@ pub enum Error {
     NothingSelected,
 }
 
-fn select_alias<'a>(aliases: &[[&'a str; 3]]) -> Result<&'a str, Error> {
+fn select_alias<'a>(aliases: &[[&'a str; 4]]) -> Result<&'a str, Error> {
     if aliases.is_empty() {
         return Err(Error::NoAliases);
     }
@@ -36,7 +38,14 @@ fn select_alias<'a>(aliases: &[[&'a str; 3]]) -> Result<&'a str, Error> {
         .unwrap_or(0);
     let rows: Vec<String> = aliases
         .iter()
-        .map(|[alias, account, role]| format!("{alias:<width$}  {account}/{role}"))
+        .map(|[alias, account, role, region]| {
+            let row = format!("{alias:<width$}  {account}/{role}");
+            if region.is_empty() {
+                row
+            } else {
+                format!("{row}  {region}")
+            }
+        })
         .collect();
 
     select::fuzzy_select("Alias", &rows)?
@@ -52,6 +61,7 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
             account,
             role,
             overwrite,
+            region,
         } => {
             let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let mut alias_provider = build_alias_provider_and_load(&config_dir)?;
@@ -59,7 +69,7 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
                 return Err(Error::AliasAlreadyExists(alias));
             }
             alias_provider
-                .set_alias(&alias, &account, &role)
+                .set_alias(&alias, &account, &role, region.as_ref())
                 .map_err(Error::AliasProvider)?;
         }
         Alias::Unset { config, alias } => {
@@ -74,14 +84,15 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
         } => {
             let config_dir = utils::resolve_config_dir(config.config_dir())?;
             let alias_provider = build_alias_provider_and_load(&config_dir)?;
-            let aliases: Vec<[&str; 3]> = alias_provider.list_aliases()?;
+            let aliases: Vec<[&str; 4]> = alias_provider.list_aliases()?;
             if select {
                 println!("{}", select_alias(&aliases)?);
                 return Ok(());
             }
             let omit_fields: Vec<&str> =
                 formatting.omit_fields.iter().map(|v| v.as_str()).collect();
-            let unknown = formatters::unknown_fields(&["alias", "accountId", "role"], &omit_fields);
+            let unknown =
+                formatters::unknown_fields(&["alias", "accountId", "role", "region"], &omit_fields);
             if !unknown.is_empty() {
                 return Err(Error::UnknownOmitFields(unknown.join(", ")));
             }
@@ -89,13 +100,14 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
             match formatting.output {
                 crate::cmd::OutputFormat::Json => {
                     let formatter = JsonFormatter::new(omit_fields, formatting.no_headers);
-                    let output = formatter.format(&["alias", "accountId", "role"], aliases)?;
+                    let output =
+                        formatter.format(&["alias", "accountId", "role", "region"], aliases)?;
                     println!("{}", output)
                 }
                 crate::cmd::OutputFormat::Text => {
                     let formatter = TextFormatter::new(omit_fields, formatting.no_headers, " | ");
                     let output = formatter
-                        .format(&["Alias", "Account Id", "Role"], aliases)
+                        .format(&["Alias", "Account Id", "Role", "Region"], aliases)
                         .expect("TextFormatter doesnt error. Returns result to satisfy trait");
                     println!("{}", output)
                 }

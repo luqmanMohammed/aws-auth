@@ -227,7 +227,7 @@ mod tests {
                     role: "Admin".parse().unwrap(),
                 },
                 cluster: "np-london".parse().unwrap(),
-                region: "eu-west-2".parse().unwrap(),
+                region: Some("eu-west-2".parse().unwrap()),
             }
         );
         assert_eq!(
