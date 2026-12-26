@@ -87,6 +87,7 @@ eval "$(aws-auth eval -a 111111111111 -r AdminRole)"
 # save some typing
 aws-auth alias set prod -a 111111111111 -r AdminRole
 aws-auth exec -A prod -- aws s3 ls
+aws-auth alias set prod-us -a 111111111111 -r AdminRole -R us-east-1   # with its own region
 aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interactively
 ```
 
@@ -98,7 +99,7 @@ aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interacti
 | `eval` | Print `export AWS_…` lines (or JSON) for shell evaluation |
 | `exec` | Run a command with credentials in its environment |
 | `eks` | `token` / `kubeconfig` / `exec` / `context` for EKS clusters |
-| `alias` | `set` / `unset` / `list` short names for an account and role |
+| `alias` | `set` / `unset` / `list` short names for an account and role, and optionally a region |
 | `sso` | `list-accounts` / `list-account-roles` available to you |
 | `batch exec` | Run a command across many accounts, optionally in parallel |
 | `unlock` | Clear the create-token lock (see [Rate limiting](#rate-limiting)) |
@@ -111,7 +112,7 @@ Every credential-taking command accepts either `-a <account-id> -r <role>` or
 | --- | --- |
 | `-C`, `--config-dir` | Config directory. Also read from `AWS_AUTH_CONFIG_DIR`. Defaults to `~/.aws-auth` |
 | `--sso-cache-dir` | Where the SSO session is cached. Defaults to the config directory |
-| `-R`, `--region` | AWS region for the credentials. Defaults to `eu-west-2`. `batch` takes a list instead, as `--regions` |
+| `-R`, `--region` | AWS region for the credentials. Defaults to the alias's region if it has one, otherwise `eu-west-2`. `batch` takes a list instead, as `--regions` |
 | `-t`, `--refresh-sts-token` | Ignore the cached role credentials and fetch new ones |
 | `-i`, `--ignore-cache` | Ignore every cache, including the SSO client registration, forcing a new device authorization |
 

@@ -36,8 +36,14 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
     let config_dir = resolve_config_dir(session.sso.dirs.config_dir())?;
     let mut sso_manager = build_sso_mgr_cached(&config_dir, session.sso.dirs.sso_cache_dir())?;
     let mut alias_provider = providers::build_alias_provider(&config_dir);
-    let assume_identity = resolve_assume_identifier(&mut alias_provider, &assume_args.target)
-        .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
+    let assume_identity = resolve_assume_identifier(
+        &mut alias_provider,
+        &assume_args.target,
+        assume_args.region.as_ref(),
+    )
+    .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
+
+    let region = assume_identity.region.to_sdk();
 
     let credentials = sso_manager.assume_role(
         assume_identity.account,
@@ -51,7 +57,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: assume_args.region.to_sdk(),
+                    region,
                     account: assume_identity.account,
                     output,
                     shell,
@@ -62,7 +68,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: assume_args.region.to_sdk(),
+                    region,
                     arguments: arguments.clone(),
                 },
             )?;

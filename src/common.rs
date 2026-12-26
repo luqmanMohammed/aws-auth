@@ -5,6 +5,7 @@ use std::str::FromStr;
 pub struct AssumeIdentifier<'a> {
     pub account: &'a AccountId,
     pub role: &'a Role,
+    pub region: Region,
 }
 
 /// A string that is only built through its `FromStr`, so whatever that checks holds for every
@@ -104,6 +105,12 @@ impl FromStr for Region {
     }
 }
 
+impl Default for Region {
+    fn default() -> Self {
+        Self("eu-west-2".to_string())
+    }
+}
+
 impl Region {
     pub fn to_sdk(&self) -> aws_config::Region {
         aws_config::Region::new(self.0.clone())
@@ -124,7 +131,7 @@ impl FromStr for Role {
 }
 
 checked_string!(
-    /// A user-chosen name for an account and role pair.
+    /// A user-chosen name for an account and role pair, and optionally a region.
     Alias
 );
 

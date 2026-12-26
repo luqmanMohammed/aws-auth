@@ -154,13 +154,13 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
             region,
         } => {
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(&mut alias_provider, assume)
+            let identity = resolve_assume_identifier(&mut alias_provider, assume, region.as_ref())
                 .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             Ok(ResolvedTarget::Direct {
                 cluster: Cluster {
                     account: identity.account.clone(),
                     role: identity.role.clone(),
-                    region: region.clone(),
+                    region: identity.region,
                     name: cluster.clone(),
                 },
                 sso_dirs: SsoDirs::from_args(&args.session.sso.dirs).map_err(Error::SsoDirs)?,

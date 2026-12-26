@@ -139,12 +139,16 @@ pub fn exec_context(subcommand: EksContext, config_dir: &Path) -> Result<(), Err
             }
 
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(&mut alias_provider, &assume.target)
-                .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
+            let identity = resolve_assume_identifier(
+                &mut alias_provider,
+                &assume.target,
+                assume.region.as_ref(),
+            )
+            .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
             let cluster = Cluster {
                 account: identity.account.clone(),
                 role: identity.role.clone(),
-                region: assume.region,
+                region: identity.region,
                 name: cluster,
             };
 

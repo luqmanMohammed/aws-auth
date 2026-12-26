@@ -341,9 +341,9 @@ pub struct AssumeRoleArgs {
     pub session: RoleSessionArgs,
 
     /// AWS region to use for operations
-    /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
-    pub region: Region,
+    /// Default: the alias's region if it has one, otherwise eu-west-2
+    #[arg(short = ARG_SHORT_REGION, long)]
+    pub region: Option<Region>,
 }
 
 /// How a listing is printed
@@ -561,19 +561,20 @@ struct ClusterTargetInput {
     cluster: Option<ClusterName>,
 
     /// AWS region of the EKS cluster
-    /// Default: eu-west-2
-    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
-    region: Region,
+    /// Default: the alias's region if it has one, otherwise eu-west-2
+    #[arg(short = ARG_SHORT_REGION, long)]
+    region: Option<Region>,
 }
 
 /// An EKS cluster named by a saved context, or given by who to sign in as, its name and region.
+/// Without a region, the alias's or the default one applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClusterTarget {
     Context(ContextName),
     Direct {
         assume: AssumeTarget,
         cluster: ClusterName,
-        region: Region,
+        region: Option<Region>,
     },
 }
 
@@ -813,8 +814,8 @@ impl Eks {
 pub enum Alias {
     /// Create or update an alias for AWS account and role
     ///
-    /// Maps a user-friendly name to a specific AWS account ID and IAM role
-    /// for easier reference in subsequent commands.
+    /// Maps a user-friendly name to a specific AWS account ID and IAM role,
+    /// and optionally a region, for easier reference in subsequent commands.
     Set {
         #[clap(flatten)]
         config: ConfigDirArgs,
@@ -829,6 +830,11 @@ pub enum Alias {
         /// AWS IAM Role name to associate with this alias
         #[arg(short = ARG_SHORT_ROLE, long)]
         role: Role,
+
+        /// AWS region to use with this alias when --region is not given
+        /// Default: none (eu-west-2 is used)
+        #[arg(short = ARG_SHORT_REGION, long)]
+        region: Option<Region>,
 
         /// Replace existing alias if one exists with the same name
         /// Default: false (prevents accidental overwrites)
@@ -849,7 +855,7 @@ pub enum Alias {
 
     /// Display configured aliases
     ///
-    /// Shows all defined aliases with their associated account IDs and roles.
+    /// Shows all defined aliases with their associated account IDs, roles and regions.
     List {
         #[clap(flatten)]
         config: ConfigDirArgs,
@@ -1302,7 +1308,7 @@ mod tests {
                     role: "Admin".parse().unwrap(),
                 },
                 cluster: "prod".parse().unwrap(),
-                region: "eu-west-1".parse().unwrap(),
+                region: Some("eu-west-1".parse().unwrap()),
             }
         );
     }

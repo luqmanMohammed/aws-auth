@@ -1,22 +1,34 @@
 use std::io;
 
-use crate::common::{AccountId, Alias, AssumeIdentifier, Role};
+use crate::common::{AccountId, Alias, Region, Role};
 use json_alias_provider::JsonAliasProvider;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub type AliasProvider = JsonAliasProvider;
 pub type AliasProviderError = io::Error;
 
+/// What an alias stands for.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct AliasEntry {
+    #[serde(rename = "accountId")]
+    pub account: AccountId,
+    pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<Region>,
+}
+
 pub trait ProvideAliases {
     type Error: std::error::Error;
-    fn get_alias(&self, alias: &Alias) -> Result<Option<AssumeIdentifier<'_>>, Self::Error>;
-    fn list_aliases(&self) -> Result<Vec<[&'_ str; 3]>, Self::Error>;
+    fn get_alias(&self, alias: &Alias) -> Result<Option<&AliasEntry>, Self::Error>;
+    fn list_aliases(&self) -> Result<Vec<[&'_ str; 4]>, Self::Error>;
     fn load_aliases(&mut self) -> Result<(), Self::Error>;
     fn set_alias(
         &mut self,
         alias: &Alias,
         account: &AccountId,
         role: &Role,
+        region: Option<&Region>,
     ) -> Result<(), Self::Error>;
     fn unset_alias(&mut self, alias: &Alias) -> Result<(), Self::Error>;
 }
@@ -35,26 +47,17 @@ pub fn build_alias_provider_and_load(
 
 pub mod json_alias_provider {
 
-    use serde::{Deserialize, Serialize};
-
-    use super::ProvideAliases;
-    use crate::common::{AccountId, Alias, AssumeIdentifier, Role};
+    use super::{AliasEntry, ProvideAliases};
+    use crate::common::{AccountId, Alias, Region, Role};
     use std::collections::BTreeMap;
     use std::fs::File;
     use std::io;
     use std::path::PathBuf;
 
-    #[derive(Serialize, Deserialize, Debug)]
-    struct AccountRole {
-        #[serde(rename = "accountId")]
-        account: AccountId,
-        role: Role,
-    }
-
     #[derive(Debug)]
     pub struct JsonAliasProvider {
         file_path: PathBuf,
-        aliases: BTreeMap<Alias, AccountRole>,
+        aliases: BTreeMap<Alias, AliasEntry>,
     }
 
     impl JsonAliasProvider {
@@ -79,7 +82,7 @@ pub mod json_alias_provider {
                 let reader = io::BufReader::new(file);
                 self.aliases = serde_json::from_reader::<
                     io::BufReader<File>,
-                    BTreeMap<Alias, AccountRole>,
+                    BTreeMap<Alias, AliasEntry>,
                 >(reader)?;
             }
             Ok(())
@@ -90,10 +93,12 @@ pub mod json_alias_provider {
             alias: &Alias,
             account: &AccountId,
             role: &Role,
+            region: Option<&Region>,
         ) -> Result<(), Self::Error> {
-            let ai = AccountRole {
+            let ai = AliasEntry {
                 account: account.clone(),
                 role: role.clone(),
+                region: region.cloned(),
             };
             self.aliases.insert(alias.clone(), ai);
             self.save_aliases()
@@ -104,25 +109,23 @@ pub mod json_alias_provider {
             self.save_aliases()
         }
 
-        fn list_aliases(&self) -> Result<Vec<[&str; 3]>, Self::Error> {
+        fn list_aliases(&self) -> Result<Vec<[&str; 4]>, Self::Error> {
             Ok(self
                 .aliases
                 .iter()
-                .map(|(alias, account_role)| {
+                .map(|(alias, entry)| {
                     [
                         alias.as_str(),
-                        account_role.account.as_str(),
-                        account_role.role.as_str(),
+                        entry.account.as_str(),
+                        entry.role.as_str(),
+                        entry.region.as_ref().map_or("", Region::as_str),
                     ]
                 })
                 .collect())
         }
 
-        fn get_alias(&self, alias: &Alias) -> Result<Option<AssumeIdentifier<'_>>, Self::Error> {
-            Ok(self.aliases.get(alias).map(|a| AssumeIdentifier {
-                account: &a.account,
-                role: &a.role,
-            }))
+        fn get_alias(&self, alias: &Alias) -> Result<Option<&AliasEntry>, Self::Error> {
+            Ok(self.aliases.get(alias))
         }
     }
 }
