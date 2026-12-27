@@ -160,7 +160,7 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
                 cluster: Cluster {
                     account: identity.account.clone(),
                     role: identity.role.clone(),
-                    region: identity.region,
+                    region: identity.region.clone(),
                     name: cluster.clone(),
                 },
                 sso_dirs: SsoDirs::from_args(&args.session.sso.dirs).map_err(Error::SsoDirs)?,
