@@ -128,9 +128,9 @@ impl ResolvedTarget<'_> {
         }
     }
 
-    fn namespace(&self, flag: Option<Namespace>) -> Option<Namespace> {
+    fn namespace<'a>(&'a self, flag: Option<&'a Namespace>) -> Option<&'a Namespace> {
         match self {
-            ResolvedTarget::Context { saved, .. } => flag.or_else(|| saved.namespace.clone()),
+            ResolvedTarget::Context { saved, .. } => flag.or(saved.namespace.as_ref()),
             ResolvedTarget::Direct { .. } => flag,
         }
     }
@@ -218,7 +218,7 @@ fn describe_endpoint(api: &impl EksApi, cluster: &ClusterName) -> Result<Cluster
 
 fn render_kubeconfig<F>(
     resolved: &ResolvedTarget,
-    namespace: Option<Namespace>,
+    namespace: Option<&Namespace>,
     command: &str,
     credential_resolver: F,
 ) -> Result<String, Error>
@@ -226,22 +226,21 @@ where
     F: FnOnce() -> Result<Credentials, Error>,
 {
     let cluster = resolved.cluster();
+    let described;
     let (kubeconfig_name, endpoint) = match resolved {
-        ResolvedTarget::Context { name, saved, .. } => (name.as_str(), saved.endpoint.clone()),
+        ResolvedTarget::Context { name, saved, .. } => (name.as_str(), &saved.endpoint),
         ResolvedTarget::Direct { .. } => {
             let api = EksSdkAdapter::new(cluster.region.to_sdk(), credential_resolver()?);
-            (
-                cluster.name.as_str(),
-                describe_endpoint(&api, &cluster.name)?,
-            )
+            described = describe_endpoint(&api, &cluster.name)?;
+            (cluster.name.as_str(), &described)
         }
     };
     let namespace = resolved.namespace(namespace);
     Ok(kubeconfig::render(&KubeconfigInputs {
         kubeconfig_name,
         cluster,
-        endpoint: &endpoint,
-        namespace: namespace.as_ref().map(Namespace::as_str),
+        endpoint,
+        namespace: namespace.map(Namespace::as_str),
         command,
         sso_dirs: resolved.sso_dirs(),
     }))
@@ -291,7 +290,7 @@ fn remove_stale_files(
 fn exec_with_temp_kubeconfig(
     config_dir: &Path,
     resolved: &ResolvedTarget,
-    namespace: Option<Namespace>,
+    namespace: Option<&Namespace>,
     credentials: Credentials,
     arguments: &[String],
 ) -> Result<i32, Error> {
@@ -323,7 +322,6 @@ pub fn exec_eks(command: Eks) -> Result<(), Error> {
             let resolved = resolve(target, &config_dir)?;
             let eks_cache_dir = token
                 .eks_cache_dir
-                .clone()
                 .unwrap_or_else(|| config_dir.join(EKS_DIR).join(TOKENS_DIR));
             token::exec_token(
                 || assume_role(&target.session, &config_dir, &resolved),
@@ -336,7 +334,7 @@ pub fn exec_eks(command: Eks) -> Result<(), Error> {
         }
         Eks::Kubeconfig { target, namespace } => {
             let resolved = resolve(&target, &config_dir)?;
-            let kubeconfig = render_kubeconfig(&resolved, namespace, BINARY_NAME, || {
+            let kubeconfig = render_kubeconfig(&resolved, namespace.as_ref(), BINARY_NAME, || {
                 assume_role(&target.session, &config_dir, &resolved)
             })?;
             println!("{kubeconfig}");
@@ -358,7 +356,7 @@ pub fn exec_eks(command: Eks) -> Result<(), Error> {
                     exec_with_temp_kubeconfig(
                         &config_dir,
                         &resolved,
-                        namespace,
+                        namespace.as_ref(),
                         credentials,
                         &arguments,
                     )?
@@ -437,15 +435,17 @@ mod tests {
     #[test]
     fn the_namespace_flag_beats_the_saved_default() {
         let name = "np".parse().unwrap();
-        let namespace = from_context(&name, Some("saved")).namespace(flag("flag"));
-        assert_eq!(namespace, flag("flag"));
+        let flag = flag("flag");
+        let target = from_context(&name, Some("saved"));
+        let namespace = target.namespace(flag.as_ref());
+        assert_eq!(namespace, flag.as_ref());
     }
 
     #[test]
     fn the_saved_namespace_is_used_without_a_flag() {
         let name = "np".parse().unwrap();
-        let namespace = from_context(&name, Some("saved")).namespace(None);
-        assert_eq!(namespace, flag("saved"));
+        let target = from_context(&name, Some("saved"));
+        assert_eq!(target.namespace(None), flag("saved").as_ref());
     }
 
     #[test]

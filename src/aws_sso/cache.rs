@@ -175,11 +175,10 @@ pub trait ManageCache {
 
     fn get_computed_client_info(&self) -> ClientInformation {
         let mut ninfo = ClientInformation::default();
-        let cinfo = self.get_cache_as_ref().client_info.clone();
-
         if self.get_client_credentials().is_none() {
             return ninfo;
         }
+        let cinfo = self.get_cache_as_ref().client_info.clone();
         ninfo.client_id = cinfo.client_id;
         ninfo.client_secret = cinfo.client_secret;
         ninfo.client_secret_expires_at = cinfo.client_secret_expires_at;

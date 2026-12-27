@@ -27,7 +27,7 @@ const LIST_HEADERS: [&str; 6] = [
     "Namespace",
 ];
 
-fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<ContextName, Error> {
+fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<&ContextName, Error> {
     if contexts.is_empty() {
         return Err(Error::NoContexts);
     }
@@ -53,7 +53,7 @@ fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<ContextNam
         .collect();
 
     select::fuzzy_select("EKS context", &rows)?
-        .map(|index| contexts[index].0.clone())
+        .map(|index| &contexts[index].0)
         .ok_or(Error::NothingSelected)
 }
 
@@ -189,7 +189,7 @@ pub fn exec_context(subcommand: EksContext, config_dir: &Path) -> Result<(), Err
                 }
                 (true, true) => {
                     let name = select_context(&all)?;
-                    println!("{}", contexts.kubeconfig(&name, None)?.display());
+                    println!("{}", contexts.kubeconfig(name, None)?.display());
                     Ok(())
                 }
                 (false, true) => unreachable!("Clap requires --select with --path"),

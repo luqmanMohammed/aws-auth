@@ -66,7 +66,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
                 credentials,
                 ExecExecInputs {
                     region: &assume_identity.region,
-                    arguments: arguments.clone(),
+                    arguments,
                 },
             )?;
         }

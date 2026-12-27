@@ -365,15 +365,12 @@ where
     ) -> Result<Credentials, C::Error> {
         self.prepare_sso_and_resolve(
             |auth| {
-                let credentials = if refresh_sts_token {
-                    auth.resolve_credentials(role_name, account_id)?
-                } else if let Some(cached_credentials) =
-                    auth.cache_manager.get_session(account_id, role_name)
+                if !refresh_sts_token
+                    && let Some(cached) = auth.cache_manager.get_session(account_id, role_name)
                 {
-                    Credentials::from(cached_credentials.clone())
-                } else {
-                    auth.resolve_credentials(role_name, account_id)?
-                };
+                    return Ok(Credentials::from(cached.clone()));
+                }
+                let credentials = auth.resolve_credentials(role_name, account_id)?;
                 auth.cache_manager
                     .set_session(account_id, role_name, credentials.clone());
                 Ok(credentials)
