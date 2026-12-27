@@ -3,28 +3,20 @@ use super::names::{ContextName, Namespace};
 use super::{Error, describe_endpoint};
 use crate::aws::eks::EksSdkAdapter;
 use crate::aws_sso::build_sso_mgr_cached;
-use crate::cmd::{EksContext, FormatArgs, OutputFormat, RoleSessionArgs};
+use crate::cmd::{EksContext, FormatArgs, RoleSessionArgs};
 use crate::commands::alias::providers::build_alias_provider;
 use crate::commands::assume::resolve_assume_identifier;
-use crate::utils::formatters::{self, TabularFormatter, json::JsonFormatter, text::TextFormatter};
-use crate::utils::select;
+use crate::commands::listing;
+use crate::utils::{formatters::Column, select};
 use std::path::Path;
 
-const LIST_FIELDS: [&str; 6] = [
-    "name",
-    "accountId",
-    "role",
-    "region",
-    "cluster",
-    "namespace",
-];
-const LIST_HEADERS: [&str; 6] = [
-    "Name",
-    "Account Id",
-    "Role",
-    "Region",
-    "Cluster",
-    "Namespace",
+const COLUMNS: [Column; 6] = [
+    Column::new("name", "Name"),
+    Column::new("accountId", "Account Id"),
+    Column::new("role", "Role"),
+    Column::new("region", "Region"),
+    Column::new("cluster", "Cluster"),
+    Column::new("namespace", "Namespace"),
 ];
 
 fn select_context(contexts: &[(ContextName, SavedContext)]) -> Result<&ContextName, Error> {
@@ -74,28 +66,7 @@ fn list_contexts(
             ]
         })
         .collect();
-    let omit_fields: Vec<&str> = formatting.omit_fields.iter().map(|v| v.as_str()).collect();
-    let unknown = formatters::unknown_fields(&LIST_FIELDS, &omit_fields);
-    if !unknown.is_empty() {
-        return Err(Error::UnknownOmitFields(unknown.join(", ")));
-    }
-
-    match formatting.output {
-        OutputFormat::Json => {
-            let formatter = JsonFormatter::new(omit_fields, formatting.no_headers);
-            let output = formatter
-                .format(&LIST_FIELDS, rows)
-                .map_err(Error::JsonFormatter)?;
-            println!("{}", output)
-        }
-        OutputFormat::Text => {
-            let formatter = TextFormatter::new(omit_fields, formatting.no_headers, " | ");
-            let output = formatter
-                .format(&LIST_HEADERS, rows)
-                .expect("TextFormatter doesnt error. Returns result to satisfy trait");
-            println!("{}", output)
-        }
-    }
+    println!("{}", listing::render(&COLUMNS, rows, formatting)?);
     Ok(())
 }
 

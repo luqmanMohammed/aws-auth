@@ -1,6 +1,4 @@
-use std::collections::HashMap;
-
-use super::{TabularFormatter, normalize_field};
+use super::{Column, TabularFormatter, is_omitted};
 
 pub struct TextFormatter<'a> {
     omit_fields: Vec<&'a str>,
@@ -23,75 +21,61 @@ where
     C: std::fmt::Display,
 {
     type Error = std::io::Error;
-    fn format<'r, I, O>(&self, headers: &'r [&'r str], rows: O) -> Result<String, Self::Error>
+    fn format<'r, I, O>(&self, columns: &[Column], rows: O) -> Result<String, Self::Error>
     where
         C: 'r,
         I: IntoIterator<Item = C> + 'r,
         O: IntoIterator<Item = I> + 'r,
     {
-        let header_i: HashMap<&str, usize> =
-            headers.iter().enumerate().map(|(i, v)| (*v, i)).collect();
-
-        let omitted: Vec<String> = self
-            .omit_fields
+        let shown: Vec<(usize, &Column)> = columns
             .iter()
-            .map(|v| normalize_field(v))
+            .enumerate()
+            .filter(|(_, column)| !is_omitted(column, &self.omit_fields))
             .collect();
-
-        let mut output = String::new();
-        let filtered_headers = headers
-            .iter()
-            .filter(|v| !omitted.contains(&normalize_field(v)))
-            .collect::<Vec<_>>();
-
-        let vrows: Vec<Vec<C>> = rows.into_iter().map(|r| r.into_iter().collect()).collect();
-
-        let field_longest: HashMap<&str, usize> = filtered_headers
-            .iter()
-            .map(|header| {
-                let header_max_len = header.len();
-                let field_max_len = vrows
+        // A row may be shorter than the columns, which leaves its last cells empty.
+        let vrows: Vec<Vec<String>> = rows
+            .into_iter()
+            .map(|row| {
+                let row: Vec<String> = row.into_iter().map(|cell| cell.to_string()).collect();
+                shown
                     .iter()
-                    .map(
-                        |row| match header_i.get(*header).and_then(|i| row.get(*i)) {
-                            Some(field) => field.to_string().len(),
-                            None => 0,
-                        },
-                    )
-                    .max()
-                    .unwrap_or(0);
-                (**header, std::cmp::max(header_max_len, field_max_len))
+                    .map(|(i, _)| row.get(*i).cloned().unwrap_or_default())
+                    .collect()
+            })
+            .collect();
+        let widths: Vec<usize> = shown
+            .iter()
+            .enumerate()
+            .map(|(i, (_, column))| {
+                let widest_cell = vrows.iter().map(|row| row[i].len()).max().unwrap_or(0);
+                column.heading.len().max(widest_cell)
             })
             .collect();
 
+        let mut output = String::new();
         if !self.no_headers {
-            for (i, header) in filtered_headers.iter().enumerate() {
-                let h_padding = field_longest.get(*header).unwrap() - header.len();
+            for (i, (_, column)) in shown.iter().enumerate() {
                 output.push_str("\x1b[1m");
-                output.push_str(header);
+                output.push_str(column.heading);
                 output.push_str("\x1b[0m");
-                if i != filtered_headers.len() - 1 {
-                    output.push_str(&" ".repeat(h_padding));
+                if i != shown.len() - 1 {
+                    output.push_str(&" ".repeat(widths[i] - column.heading.len()));
                     output.push_str(self.separator);
                 }
             }
-            if !filtered_headers.is_empty() {
-                let field_max_sum: usize = field_longest.values().sum::<usize>()
-                    + (filtered_headers.len() - 1) * self.separator.len();
+            if !shown.is_empty() {
+                let rule = widths.iter().sum::<usize>() + (shown.len() - 1) * self.separator.len();
                 output.push('\n');
-                output.push_str(&"-".repeat(field_max_sum));
+                output.push_str(&"-".repeat(rule));
                 output.push('\n');
             }
         }
 
         'outer: for (ri, row) in vrows.iter().enumerate() {
-            for (i, header) in filtered_headers.iter().enumerate() {
-                let h_index = *header_i.get(*header).unwrap();
-                let field = row.get(h_index).map(|v| v.to_string()).unwrap_or_default();
-                output.push_str(&field);
-                if i != filtered_headers.len() - 1 {
-                    let f_padding = *field_longest.get(*header).unwrap() - field.len();
-                    output.push_str(&" ".repeat(f_padding));
+            for (i, cell) in row.iter().enumerate() {
+                output.push_str(cell);
+                if i != shown.len() - 1 {
+                    output.push_str(&" ".repeat(widths[i] - cell.len()));
                     output.push_str(self.separator);
                 } else if ri == vrows.len() - 1 {
                     break 'outer;
@@ -110,29 +94,43 @@ where
 mod tests {
     use super::*;
 
-    fn render(omit: Vec<&str>, headers: &[&str], rows: Vec<Vec<&str>>) -> String {
+    fn columns<const N: usize>(fields: [&'static str; N]) -> [Column; N] {
+        fields.map(|field| Column::new(field, field))
+    }
+
+    fn render(omit: Vec<&str>, columns: &[Column], rows: Vec<Vec<&str>>) -> String {
         TextFormatter::new(omit, true, " | ")
-            .format(headers, rows)
+            .format(columns, rows)
             .expect("the text formatter does not fail")
     }
 
     #[test]
     fn renders_every_column_separated() {
-        let out = render(vec![], &["a", "b"], vec![vec!["1", "2"]]);
+        let out = render(vec![], &columns(["a", "b"]), vec![vec!["1", "2"]]);
         assert_eq!(out, "1 | 2");
     }
 
     #[test]
     fn omitting_a_column_drops_it() {
-        let out = render(vec!["b"], &["a", "b"], vec![vec!["1", "2"]]);
+        let out = render(vec!["b"], &columns(["a", "b"]), vec![vec!["1", "2"]]);
         assert_eq!(out, "1");
+    }
+
+    #[test]
+    fn omitting_goes_by_the_field_not_the_heading() {
+        let columns = [
+            Column::new("name", "Context"),
+            Column::new("cluster", "Name"),
+        ];
+        let out = render(vec!["name"], &columns, vec![vec!["np", "np-london"]]);
+        assert_eq!(out, "np-london");
     }
 
     #[test]
     fn omitting_matches_regardless_of_case_or_spacing() {
         let out = render(
             vec!["ACCOUNT ID"],
-            &["alias", "accountId"],
+            &columns(["alias", "accountId"]),
             vec![vec!["x", "1"]],
         );
         assert_eq!(out, "x");
@@ -142,7 +140,7 @@ mod tests {
     fn columns_are_padded_to_the_widest_value() {
         let out = render(
             vec![],
-            &["a", "b"],
+            &columns(["a", "b"]),
             vec![vec!["short", "1"], vec!["muchlonger", "2"]],
         );
         for line in out.lines() {
@@ -164,21 +162,25 @@ mod tests {
 
     #[test]
     fn empty_values_do_not_break_alignment() {
-        let out = render(vec![], &["a", "b"], vec![vec!["", ""], vec!["xx", "yy"]]);
+        let out = render(
+            vec![],
+            &columns(["a", "b"]),
+            vec![vec!["", ""], vec!["xx", "yy"]],
+        );
         assert_eq!(out.lines().count(), 2);
     }
 
     #[test]
     fn a_row_shorter_than_the_headers_does_not_panic() {
         // Column widths used to be measured by indexing directly into the row.
-        let out = render(vec![], &["a", "b", "c"], vec![vec!["only-one"]]);
+        let out = render(vec![], &columns(["a", "b", "c"]), vec![vec!["only-one"]]);
         assert!(out.contains("only-one"));
     }
 
     #[test]
     fn headers_are_included_when_not_suppressed() {
         let out = TextFormatter::new(vec![], false, " | ")
-            .format(&["Alias", "Role"], vec![vec!["x", "y"]])
+            .format(&columns(["Alias", "Role"]), vec![vec!["x", "y"]])
             .expect("the text formatter does not fail");
         assert!(
             out.contains("Alias"),
@@ -193,7 +195,7 @@ mod tests {
     #[test]
     fn no_rows_still_renders_headers() {
         let out = TextFormatter::new(vec![], false, " | ")
-            .format(&["Alias"], Vec::<Vec<&str>>::new())
+            .format(&columns(["Alias"]), Vec::<Vec<&str>>::new())
             .expect("the text formatter does not fail");
         assert!(out.contains("Alias"));
     }

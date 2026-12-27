@@ -14,6 +14,7 @@ use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
 use crate::cmd::{ClusterTarget, Eks, EksTargetArgs, RoleSessionArgs};
 use crate::commands::alias::providers::{AliasProviderError, build_alias_provider};
 use crate::commands::assume::{ResolveError, resolve_assume_identifier};
+use crate::commands::listing;
 use crate::common::ClusterName;
 use crate::utils::{private_fs, process, resolve_config_dir};
 use aws_sdk_eks::operation::describe_cluster::{DescribeClusterError, DescribeClusterInput};
@@ -78,10 +79,8 @@ pub enum Error {
     ClusterNotReady(String),
     #[error("Failed to refresh EKS contexts: {0}")]
     RefreshFailed(String),
-    #[error("Unknown --omit-fields value(s): {0}")]
-    UnknownOmitFields(String),
-    #[error("Error formating contexts list using json output: {0}")]
-    JsonFormatter(serde_json::Error),
+    #[error(transparent)]
+    Listing(#[from] listing::Error),
     #[error("Error locating the aws-auth executable: {0}")]
     CurrentExe(io::Error),
     #[error("Error writing kubeconfig: {0}")]

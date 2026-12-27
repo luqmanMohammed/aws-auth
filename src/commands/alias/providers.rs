@@ -41,7 +41,7 @@ pub fn build_alias_provider(config_dir: &Path) -> AliasProvider {
 pub fn build_alias_provider_and_load(
     config_dir: &Path,
 ) -> Result<AliasProvider, AliasProviderError> {
-    let mut provider = JsonAliasProvider::new(config_dir.join("aliases.json"));
+    let mut provider = build_alias_provider(config_dir);
     provider.load_aliases()?;
     Ok(provider)
 }

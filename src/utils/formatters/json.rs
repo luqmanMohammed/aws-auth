@@ -1,4 +1,4 @@
-use super::{TabularFormatter, normalize_field};
+use super::{Column, TabularFormatter, is_omitted};
 
 pub struct JsonFormatter<'a> {
     omit_fields: Vec<&'a str>,
@@ -20,20 +20,15 @@ where
     C: serde::Serialize,
 {
     type Error = serde_json::Error;
-    fn format<'r, I, O>(&self, headers: &'r [&'r str], rows: O) -> Result<String, Self::Error>
+    fn format<'r, I, O>(&self, columns: &[Column], rows: O) -> Result<String, Self::Error>
     where
         C: 'r,
         I: IntoIterator<Item = C> + 'r,
         O: IntoIterator<Item = I> + 'r,
     {
-        let omitted: Vec<String> = self
-            .omit_fields
+        let omitted: Vec<bool> = columns
             .iter()
-            .map(|v| normalize_field(v))
-            .collect();
-        let omitted: Vec<bool> = headers
-            .iter()
-            .map(|header| omitted.contains(&normalize_field(header)))
+            .map(|column| is_omitted(column, &self.omit_fields))
             .collect();
 
         if self.no_headers {
@@ -57,7 +52,7 @@ where
                     if omitted[i] {
                         continue;
                     }
-                    json_row[headers[i]] = serde_json::to_value(field)?;
+                    json_row[columns[i].field] = serde_json::to_value(field)?;
                 }
                 json_rows.push(json_row);
             }
@@ -71,11 +66,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const COLUMNS: [Column; 2] = [Column::new("name", "Name"), Column::new("age", "Age")];
+
     #[test]
     fn test_json_formatter() {
         let formatter = JsonFormatter::new(vec!["age"], false);
         let rows = [&["Alice", "30"], &["Bob", "25"]];
-        let output = formatter.format(&["name", "age"], rows);
+        let output = formatter.format(&COLUMNS, rows);
         let expected_output = json!([
             {"name": "Alice"},
             {"name": "Bob"},
@@ -84,7 +81,7 @@ mod tests {
 
         let formatter = JsonFormatter::new(vec!["age"], true);
         let rows = [&["Alice", "30"], &["Bob", "25"]];
-        let output = formatter.format(&["name", "age"], rows);
+        let output = formatter.format(&COLUMNS, rows);
         let expected_output = json!([["Alice"], ["Bob"],]);
         assert_eq!(output.unwrap(), expected_output.to_string());
     }
