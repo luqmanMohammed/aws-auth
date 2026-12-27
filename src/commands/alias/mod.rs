@@ -69,7 +69,7 @@ pub fn exec_alias(subcommand: Alias) -> Result<(), Error> {
                 return Err(Error::AliasAlreadyExists(alias));
             }
             alias_provider
-                .set_alias(&alias, &account, &role, &region)
+                .set_alias(alias, account, role, region)
                 .map_err(Error::AliasProvider)?;
         }
         Alias::Unset { config, alias } => {

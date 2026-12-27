@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
-pub struct AssumeIdentifier<'a> {
-    pub account: &'a AccountId,
-    pub role: &'a Role,
-    pub region: &'a Region,
+pub struct AssumeIdentifier {
+    pub account: AccountId,
+    pub role: Role,
+    pub region: Region,
 }
 
 /// A string that is only built through its `FromStr`, so whatever that checks holds for every

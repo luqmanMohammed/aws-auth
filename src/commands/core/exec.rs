@@ -1,10 +1,10 @@
+use crate::common::Region;
 use crate::utils::process::{Error, run_with_env};
-use aws_config::Region;
 use aws_sdk_sso::config::Credentials;
 use std::collections::HashMap;
 
-pub struct ExecExecInputs {
-    pub region: Region,
+pub struct ExecExecInputs<'a> {
+    pub region: &'a Region,
     pub arguments: Vec<String>,
 }
 
@@ -13,8 +13,8 @@ pub type Result = std::result::Result<(), Error>;
 pub fn exec_exec(credentials: Credentials, exec_inputs: ExecExecInputs) -> Result {
     let mut envs = HashMap::new();
 
-    envs.insert("AWS_REGION", exec_inputs.region.as_ref());
-    envs.insert("AWS_DEFAULT_REGION", exec_inputs.region.as_ref());
+    envs.insert("AWS_REGION", exec_inputs.region.as_str());
+    envs.insert("AWS_DEFAULT_REGION", exec_inputs.region.as_str());
     envs.insert("AWS_ACCESS_KEY_ID", credentials.access_key_id());
     envs.insert("AWS_SECRET_ACCESS_KEY", credentials.secret_access_key());
     if let Some(session_token) = credentials.session_token() {

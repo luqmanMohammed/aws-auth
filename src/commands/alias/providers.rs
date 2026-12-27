@@ -26,10 +26,10 @@ pub trait ProvideAliases {
     fn load_aliases(&mut self) -> Result<(), Self::Error>;
     fn set_alias(
         &mut self,
-        alias: &Alias,
-        account: &AccountId,
-        role: &Role,
-        region: &Region,
+        alias: Alias,
+        account: AccountId,
+        role: Role,
+        region: Region,
     ) -> Result<(), Self::Error>;
     fn unset_alias(&mut self, alias: &Alias) -> Result<(), Self::Error>;
 }
@@ -91,17 +91,19 @@ pub mod json_alias_provider {
 
         fn set_alias(
             &mut self,
-            alias: &Alias,
-            account: &AccountId,
-            role: &Role,
-            region: &Region,
+            alias: Alias,
+            account: AccountId,
+            role: Role,
+            region: Region,
         ) -> Result<(), Self::Error> {
-            let ai = AliasEntry {
-                account: account.clone(),
-                role: role.clone(),
-                region: Some(region.clone()),
-            };
-            self.aliases.insert(alias.clone(), ai);
+            self.aliases.insert(
+                alias,
+                AliasEntry {
+                    account,
+                    role,
+                    region: Some(region),
+                },
+            );
             self.save_aliases()
         }
 
