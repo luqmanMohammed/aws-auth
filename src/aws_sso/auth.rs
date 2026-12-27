@@ -29,7 +29,7 @@ const OIDC_SCOPE: &str = "sso:account:access";
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const DEFAULT_CREATE_TOKEN_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const CREATE_TOKEN_SLOW_DOWN_BACKOFF: Duration = Duration::from_secs(5);
-const EXPECT_MESSAGE: &str = "Should be present, caller pub function assume_role asures it";
+const EXPECT_MESSAGE: &str = "Should be present, caller pub function assume_role ensures it";
 
 #[derive(Debug)]
 pub enum Error<CE: std::error::Error> {
@@ -578,10 +578,10 @@ where
         Ok(Credentials::new(
             credentials
                 .access_key_id
-                .expect("Should be present, Succesfull GetRoleCredentials assures it"),
+                .expect("Should be present, Successful GetRoleCredentials assures it"),
             credentials
                 .secret_access_key
-                .expect("Should be present, Succesfull GetRoleCredentials assures it"),
+                .expect("Should be present, Successful GetRoleCredentials assures it"),
             credentials.session_token,
             // An unreadable expiry leaves the credentials uncacheable rather than ending the
             // command, since they are still valid for this caller right now.

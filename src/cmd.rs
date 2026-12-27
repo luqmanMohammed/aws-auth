@@ -503,7 +503,7 @@ pub enum CoreCommands {
     ///
     /// Prints environment variables (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, etc.)
     /// for use with shell evaluation (eval) to configure credentials in current shell.
-    /// Or output credentials in the JSON format for programatic access
+    /// Or output credentials in the JSON format for programmatic access
     Eval {
         #[clap(flatten)]
         assume: AssumeRoleArgs,
