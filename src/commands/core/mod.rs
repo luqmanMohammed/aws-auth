@@ -7,15 +7,15 @@ use exec::ExecExecInputs;
 use crate::{
     aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached},
     cmd::CoreCommands,
-    commands::alias::providers,
-    commands::assume::resolve_assume_identifier,
+    commands::alias::providers::{self, AliasProviderError},
+    commands::assume::{ResolveError, resolve_assume_identifier},
     utils::{process, resolve_config_dir},
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("Error resolving assume identifier: {0}")]
-    AssumeIdResolver(String),
+    AssumeIdResolver(#[from] ResolveError<AliasProviderError>),
     #[error("Error loading config: {0}")]
     Config(#[from] ConfigError),
     #[error("Error resolving SSO credentials: {0}")]
@@ -40,14 +40,11 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
         &mut alias_provider,
         &assume_args.target,
         assume_args.region.as_ref(),
-    )
-    .map_err(|err| Error::AssumeIdResolver(err.to_string()))?;
-
-    let region = assume_identity.region.to_sdk();
+    )?;
 
     let credentials = sso_manager.assume_role(
-        assume_identity.account,
-        assume_identity.role,
+        &assume_identity.account,
+        &assume_identity.role,
         session.refresh_sts_token,
         session.sso.ignore_cache,
     )?;
@@ -57,8 +54,8 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region,
-                    account: assume_identity.account,
+                    region: &assume_identity.region,
+                    account: &assume_identity.account,
                     output,
                     shell,
                 },
@@ -68,7 +65,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region,
+                    region: &assume_identity.region,
                     arguments: arguments.clone(),
                 },
             )?;

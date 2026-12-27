@@ -1,16 +1,13 @@
-use crate::common::AccountId;
-use aws_config::Region;
-
-use jiff::Timestamp;
-
+use crate::common::{AccountId, Region};
 use aws_sdk_ssooidc::config::Credentials;
+use jiff::Timestamp;
 
 use serde::Serialize;
 
 use crate::cmd::{EvalOutputFormat, EvalShell};
 
 pub struct ExecEvalInputs<'a> {
-    pub region: Region,
+    pub region: &'a Region,
     pub account: &'a AccountId,
     pub output: &'a EvalOutputFormat,
     pub shell: &'a EvalShell,
@@ -40,7 +37,7 @@ impl<'a> CredentialProcess<'a> {
             session_token: credentials.session_token(),
             expiration: expiration(credentials),
             account_id,
-            region: region.as_ref(),
+            region: region.as_str(),
         }
     }
 }
@@ -49,7 +46,7 @@ pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
     match exec_inputs.output {
         EvalOutputFormat::Json => {
             let output =
-                CredentialProcess::new(&credentials, &exec_inputs.region, exec_inputs.account);
+                CredentialProcess::new(&credentials, exec_inputs.region, exec_inputs.account);
             println!(
                 "{}",
                 serde_json::to_string(&output).expect("strings and a number always serialize")
@@ -57,7 +54,7 @@ pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
         }
         EvalOutputFormat::Eval => print!(
             "{}",
-            shell_exports(&credentials, &exec_inputs.region, exec_inputs.shell)
+            shell_exports(&credentials, exec_inputs.region, exec_inputs.shell)
         ),
     }
 }
@@ -123,7 +120,7 @@ mod tests {
 
     #[test]
     fn json_is_in_the_credential_process_shape() {
-        let region = Region::new("eu-west-2");
+        let region: Region = "eu-west-2".parse().unwrap();
 
         let credentials = credentials(Some("token"));
 
@@ -148,7 +145,7 @@ mod tests {
 
     #[test]
     fn json_leaves_out_a_missing_session_token() {
-        let region = Region::new("eu-west-2");
+        let region: Region = "eu-west-2".parse().unwrap();
 
         let credentials = credentials(None);
 
@@ -164,7 +161,7 @@ mod tests {
 
     #[test]
     fn sh_exports_are_single_quoted() {
-        let region = Region::new("eu-west-2");
+        let region: Region = "eu-west-2".parse().unwrap();
 
         assert_eq!(
             shell_exports(&credentials(Some("token")), &region, &EvalShell::Sh),
@@ -179,7 +176,7 @@ mod tests {
 
     #[test]
     fn powershell_sets_env_double_quoted() {
-        let region = Region::new("eu-west-2");
+        let region: Region = "eu-west-2".parse().unwrap();
 
         assert_eq!(
             shell_exports(&credentials(Some("token")), &region, &EvalShell::Powershell),
@@ -194,7 +191,7 @@ mod tests {
 
     #[test]
     fn no_session_token_line_without_a_token() {
-        let region = Region::new("eu-west-2");
+        let region: Region = "eu-west-2".parse().unwrap();
 
         let exports = shell_exports(&credentials(None), &region, &EvalShell::Sh);
 

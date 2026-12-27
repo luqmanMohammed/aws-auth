@@ -30,7 +30,7 @@ where
 
         let exec_credential = sign::generate_eks_token(
             &credentials,
-            &inputs.cluster.region.to_sdk(),
+            &inputs.cluster.region,
             &inputs.cluster.name,
             inputs.expiry.as_ref(),
         )?;

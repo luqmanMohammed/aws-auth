@@ -1,5 +1,4 @@
-use crate::common::ClusterName;
-use aws_config::Region;
+use crate::common::{ClusterName, Region};
 use aws_sdk_ssooidc::config::Credentials;
 use aws_sigv4::http_request::{
     self, SignableRequest, SignatureLocation, SigningError, SigningParams, SigningSettings,
@@ -64,11 +63,10 @@ pub fn generate_eks_token(
     settings.signature_location = SignatureLocation::QueryParams;
 
     let identity = &Identity::from(credentials.to_owned());
-    let region = region.to_string();
 
     let params = sign::v4::SigningParams::builder()
         .identity(identity)
-        .region(&region)
+        .region(region.as_str())
         .name("sts")
         .time(SystemTime::now())
         .settings(settings)

@@ -1,59 +1,58 @@
 use crate::cmd::AssumeTarget;
-use crate::commands::alias::providers::{AliasEntry, ProvideAliases};
-use crate::common::{Alias, AssumeIdentifier, Region};
+use crate::commands::alias::providers::ProvideAliases;
+use crate::common::{AccountId, Alias, AssumeIdentifier, Region, Role};
 
-#[derive(Debug)]
-pub enum ResolveError<'a, PE: std::error::Error> {
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError<PE: std::error::Error> {
+    #[error("Error from assume provider: {0}")]
     Provider(PE),
-    AliasNotFound(&'a Alias),
+    #[error("Alias {0} not found")]
+    AliasNotFound(Alias),
+    #[error("No region given, pass --region")]
     RegionMissing,
     /// An alias saved before aliases had to have a region.
-    AliasWithoutRegion(&'a Alias, &'a AliasEntry),
+    #[error(
+        "Alias {alias} has no region, pass --region or save one with \
+         aws-auth alias set {alias} --account {account} --role {role} \
+         --region <REGION> --overwrite"
+    )]
+    AliasWithoutRegion {
+        alias: Alias,
+        account: AccountId,
+        role: Role,
+    },
 }
-
-impl<PE: std::error::Error> std::fmt::Display for ResolveError<'_, PE> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ResolveError::Provider(err) => write!(f, "Error from assume provider: {err}"),
-            ResolveError::AliasNotFound(alias) => write!(f, "Alias {alias} not found"),
-            ResolveError::RegionMissing => write!(f, "No region given, pass --region"),
-            ResolveError::AliasWithoutRegion(alias, AliasEntry { account, role, .. }) => write!(
-                f,
-                "Alias {alias} has no region, pass --region or save one with \
-                 aws-auth alias set {alias} --account {account} --role {role} \
-                 --region <REGION> --overwrite"
-            ),
-        }
-    }
-}
-
-impl<PE: std::error::Error> std::error::Error for ResolveError<'_, PE> {}
 
 /// The region is the one given on the command line, else the alias's. There is no
 /// default, so a command never runs in a region nobody chose.
-pub fn resolve_assume_identifier<'c, 'p: 'c, A: ProvideAliases>(
-    provider: &'p mut A,
-    target: &'c AssumeTarget,
-    region: Option<&'c Region>,
-) -> Result<AssumeIdentifier<'c>, ResolveError<'c, A::Error>> {
+pub fn resolve_assume_identifier<A: ProvideAliases>(
+    provider: &mut A,
+    target: &AssumeTarget,
+    region: Option<&Region>,
+) -> Result<AssumeIdentifier, ResolveError<A::Error>> {
     match target {
         AssumeTarget::Direct { account, role } => Ok(AssumeIdentifier {
-            account,
-            role,
-            region: region.ok_or(ResolveError::RegionMissing)?,
+            account: account.clone(),
+            role: role.clone(),
+            region: region.cloned().ok_or(ResolveError::RegionMissing)?,
         }),
         AssumeTarget::Alias(alias) => {
             provider.load_aliases().map_err(ResolveError::Provider)?;
             let entry = provider
                 .get_alias(alias)
                 .map_err(ResolveError::Provider)?
-                .ok_or(ResolveError::AliasNotFound(alias))?;
+                .ok_or_else(|| ResolveError::AliasNotFound(alias.clone()))?;
+            let region = region.or(entry.region.as_ref()).cloned().ok_or_else(|| {
+                ResolveError::AliasWithoutRegion {
+                    alias: alias.clone(),
+                    account: entry.account.clone(),
+                    role: entry.role.clone(),
+                }
+            })?;
             Ok(AssumeIdentifier {
-                account: &entry.account,
-                role: &entry.role,
-                region: region
-                    .or(entry.region.as_ref())
-                    .ok_or(ResolveError::AliasWithoutRegion(alias, entry))?,
+                account: entry.account.clone(),
+                role: entry.role.clone(),
+                region,
             })
         }
     }
