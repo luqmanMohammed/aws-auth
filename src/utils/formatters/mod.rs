@@ -1,19 +1,38 @@
 pub mod json;
 pub mod text;
 
+pub struct Column {
+    /// Its key in json output, and its name in `--omit-fields` for every format.
+    pub field: &'static str,
+    /// Its heading in text output.
+    pub heading: &'static str,
+}
+
+impl Column {
+    pub const fn new(field: &'static str, heading: &'static str) -> Self {
+        Self { field, heading }
+    }
+}
+
 /// Names in `omit_fields` that match no column, so a misspelling is reported rather than
 /// silently leaving every column in place.
-pub fn unknown_fields<'a>(headers: &[&str], omit_fields: &[&'a str]) -> Vec<&'a str> {
-    let known: Vec<String> = headers.iter().map(|h| normalize_field(h)).collect();
+pub fn unknown_fields<'a>(columns: &[Column], omit_fields: &[&'a str]) -> Vec<&'a str> {
     omit_fields
         .iter()
         .copied()
-        .filter(|field| !known.contains(&normalize_field(field)))
+        .filter(|field| !columns.iter().any(|column| is_omitted(column, &[field])))
         .collect()
 }
 
-/// Each format labels its columns differently ("accountId" against "Account Id"), so omitted
-/// fields are matched on this form to keep one spelling working across both.
+fn is_omitted(column: &Column, omit_fields: &[&str]) -> bool {
+    let name = normalize_field(column.field);
+    omit_fields
+        .iter()
+        .any(|field| normalize_field(field) == name)
+}
+
+/// Fields are matched on this form, so that "Account Id", as a text heading spells it, works as
+/// well as "accountId".
 fn normalize_field(field: &str) -> String {
     field
         .chars()
@@ -27,7 +46,7 @@ where
     C: std::fmt::Display,
 {
     type Error: std::error::Error;
-    fn format<'r, I, O>(&self, headers: &'r [&'r str], rows: O) -> Result<String, Self::Error>
+    fn format<'r, I, O>(&self, columns: &[Column], rows: O) -> Result<String, Self::Error>
     where
         C: 'r,
         I: IntoIterator<Item = C> + 'r,
@@ -48,28 +67,15 @@ mod tests {
     }
 
     #[test]
-    fn the_two_header_spellings_normalise_together() {
-        // The json and text column labels for the same field must collapse to one form, or
-        // --omit-fields works for only one output format.
-        for (json, text) in [
-            ("accountId", "Account Id"),
-            ("accountName", "Account Name"),
-            ("accountEmail", "Account Email"),
-            ("roleName", "Role Name"),
-            ("alias", "Alias"),
-            ("role", "Role"),
-        ] {
-            assert_eq!(
-                normalize_field(json),
-                normalize_field(text),
-                "{json} and {text} should match"
-            );
-        }
+    fn a_column_is_omitted_by_its_field_whatever_its_heading() {
+        let column = Column::new("cluster", "Name");
+        assert!(is_omitted(&column, &["Cluster"]));
+        assert!(!is_omitted(&column, &["Name"]));
     }
 
     #[test]
     fn known_fields_are_accepted_in_either_spelling() {
-        let headers = ["alias", "accountId", "role"];
+        let columns = ["alias", "accountId", "role"].map(|field| Column::new(field, "Heading"));
         for name in [
             "role",
             "Role",
@@ -79,7 +85,7 @@ mod tests {
             "Account Id",
         ] {
             assert!(
-                unknown_fields(&headers, &[name]).is_empty(),
+                unknown_fields(&columns, &[name]).is_empty(),
                 "{name} should be recognised"
             );
         }
@@ -87,13 +93,13 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_reported() {
-        let headers = ["alias", "accountId", "role"];
-        assert_eq!(unknown_fields(&headers, &["nope"]), vec!["nope"]);
+        let columns = ["alias", "accountId", "role"].map(|field| Column::new(field, "Heading"));
+        assert_eq!(unknown_fields(&columns, &["nope"]), vec!["nope"]);
         assert_eq!(
-            unknown_fields(&headers, &["role", "nope", "alias"]),
+            unknown_fields(&columns, &["role", "nope", "alias"]),
             vec!["nope"],
             "only the unrecognised name should be returned"
         );
-        assert!(unknown_fields(&headers, &[]).is_empty());
+        assert!(unknown_fields(&columns, &[]).is_empty());
     }
 }
