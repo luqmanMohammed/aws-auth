@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 pub struct ExecExecInputs<'a> {
     pub region: &'a Region,
-    pub arguments: Vec<String>,
+    pub arguments: &'a [String],
 }
 
 pub type Result = std::result::Result<(), Error>;
@@ -21,7 +21,7 @@ pub fn exec_exec(credentials: Credentials, exec_inputs: ExecExecInputs) -> Resul
         envs.insert("AWS_SESSION_TOKEN", session_token);
     }
 
-    let exit_code = run_with_env(&exec_inputs.arguments, envs)?;
+    let exit_code = run_with_env(exec_inputs.arguments, envs)?;
 
     std::process::exit(exit_code)
 }

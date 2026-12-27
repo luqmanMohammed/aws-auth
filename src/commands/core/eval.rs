@@ -65,19 +65,17 @@ fn shell_exports(credentials: &Credentials, region: &Region, shell: &EvalShell) 
         EvalShell::Powershell => ("$env:", '"'),
     };
 
+    let expiry = expiration(credentials);
     let mut vars = vec![
-        ("AWS_ACCESS_KEY_ID", credentials.access_key_id().to_string()),
-        (
-            "AWS_SECRET_ACCESS_KEY",
-            credentials.secret_access_key().to_string(),
-        ),
+        ("AWS_ACCESS_KEY_ID", credentials.access_key_id()),
+        ("AWS_SECRET_ACCESS_KEY", credentials.secret_access_key()),
     ];
     if let Some(token) = credentials.session_token() {
-        vars.push(("AWS_SESSION_TOKEN", token.to_string()));
+        vars.push(("AWS_SESSION_TOKEN", token));
     }
-    vars.push(("AWS_REGION", region.to_string()));
-    vars.push(("AWS_DEFAULT_REGION", region.to_string()));
-    if let Some(expiry) = expiration(credentials) {
+    vars.push(("AWS_REGION", region.as_str()));
+    vars.push(("AWS_DEFAULT_REGION", region.as_str()));
+    if let Some(expiry) = &expiry {
         vars.push(("AWS_AUTH_SESSION_EXPIRATION", expiry));
     }
 

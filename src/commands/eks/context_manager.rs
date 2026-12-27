@@ -76,6 +76,12 @@ impl ContextStore {
             .ok_or_else(|| Error::ContextNotFound(name.to_string()))
     }
 
+    fn into_context(mut self, name: &ContextName) -> Result<SavedContext, Error> {
+        self.contexts
+            .remove(name)
+            .ok_or_else(|| Error::ContextNotFound(name.to_string()))
+    }
+
     fn iter(&self) -> impl Iterator<Item = (&ContextName, &SavedContext)> {
         self.contexts.iter()
     }
@@ -126,15 +132,11 @@ impl<'a> ContextManager<'a> {
     }
 
     pub fn list(&self) -> Result<Vec<(ContextName, SavedContext)>, Error> {
-        Ok(self
-            .load()?
-            .iter()
-            .map(|(name, saved)| (name.clone(), saved.clone()))
-            .collect())
+        Ok(self.load()?.contexts.into_iter().collect())
     }
 
     pub fn get(&self, name: &ContextName) -> Result<SavedContext, Error> {
-        self.load()?.require(name).cloned()
+        self.load()?.into_context(name)
     }
 
     pub fn exists(&self, name: &ContextName) -> Result<bool, Error> {
@@ -215,12 +217,12 @@ impl<'a> ContextManager<'a> {
         A: EksApi,
         F: FnMut(&Cluster) -> Result<A, Error>,
     {
-        let described = snapshot.require(name)?.cluster.clone();
-        let endpoint = describe_endpoint(&eks_client(&described)?, &described.name)?;
+        let described = &snapshot.require(name)?.cluster;
+        let endpoint = describe_endpoint(&eks_client(described)?, &described.name)?;
 
         let mut store = self.load()?;
         let mut saved = store.require(name)?.clone();
-        if saved.cluster != described {
+        if saved.cluster != *described {
             return Ok(());
         }
         saved.endpoint = endpoint;
