@@ -132,7 +132,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 .role_order
                 .as_deref()
                 .ok_or(Error::MissingRequiredArg(
-                    "Missing required input role_oder".to_string(),
+                    "Missing required input role_order".to_string(),
                 ))?;
             if let Some(account_ids) = &batch_args.account_ids {
                 account_ids
@@ -184,7 +184,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             Ok(credentials) => {
                 elog!(
                     batch_args.debug,
-                    "Succesffuly resolved credentials for account {account_id} using the {role_name} role"
+                    "Successfully resolved credentials for account {account_id} using the {role_name} role"
                 );
                 credentials_map.insert(account_id, (role_name, credentials));
             }
