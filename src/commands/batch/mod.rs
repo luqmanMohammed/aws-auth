@@ -68,6 +68,16 @@ fn run_failed(failed: usize, total: usize, allow_partial: bool) -> bool {
     }
 }
 
+/// Each account once, in the order first given.
+fn unique_accounts(assumes: &[(AccountId, Role)]) -> Vec<&AccountId> {
+    let mut seen = HashSet::new();
+    assumes
+        .iter()
+        .map(|(account_id, _)| account_id)
+        .filter(|account_id| seen.insert(*account_id))
+        .collect()
+}
+
 pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     let output = match &subcommand {
         Batch::Exec {
@@ -165,7 +175,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
         return Err(Error::NoAccountsTargeted);
     }
 
-    let mut credentials_map: HashMap<AccountId, (Role, Credentials)> = HashMap::new();
+    let mut credentials_map: HashMap<&AccountId, (&Role, Credentials)> = HashMap::new();
     for (account_id, role_name) in &grouped_possible_assumes {
         if credentials_map.contains_key(account_id) {
             continue;
@@ -176,7 +186,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                     batch_args.debug,
                     "Succesffuly resolved credentials for account {account_id} using the {role_name} role"
                 );
-                credentials_map.insert(account_id.clone(), (role_name.clone(), credentials));
+                credentials_map.insert(account_id, (role_name, credentials));
             }
             Err(err) => {
                 if let AwsSsoManagerError::SsoGetRoleCredentials(_) = err {
@@ -193,14 +203,11 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
 
     // Reported unconditionally: a role_order fallback failing is routine, but an account that
     // resolved under no role at all is silently missing from the run.
-    let mut seen = HashSet::new();
-    let mut skipped: Vec<&AccountId> = Vec::new();
-    for (account_id, _) in &grouped_possible_assumes {
-        if !credentials_map.contains_key(account_id) && seen.insert(account_id) {
-            skipped.push(account_id);
-        }
-    }
-    let targeted = credentials_map.len() + skipped.len();
+    let accounts = unique_accounts(&grouped_possible_assumes);
+    let targeted = accounts.len();
+    let (resolved, skipped): (Vec<&AccountId>, Vec<&AccountId>) = accounts
+        .into_iter()
+        .partition(|account_id| credentials_map.contains_key(account_id));
     if !skipped.is_empty() {
         let _ = writeln!(
             io::stderr(),
@@ -244,9 +251,10 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 .first()
                 .ok_or(Error::MissingRequiredArg("Missing program".to_string()))?;
 
-            let jobs: Vec<_> = credentials_map
-                .iter()
-                .flat_map(|(account_id, (role, credentials))| {
+            let jobs: Vec<_> = resolved
+                .into_iter()
+                .flat_map(|account_id| {
+                    let (role, credentials) = &credentials_map[account_id];
                     let (arguments, output) = (&arguments, &output);
                     batch_args.regions.iter().map(move |region| ExecJob {
                         target: Target { account_id, region },
@@ -268,7 +276,7 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
             for job in &results {
                 let role = credentials_map
                     .get(job.job_id.account_id)
-                    .map(|(role, _)| role);
+                    .map(|(role, _)| *role);
                 // A job that ran recorded itself; these never got that far.
                 let unrecorded = match &job.result {
                     Ok(_) => None,
@@ -308,7 +316,22 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
 // Tests were written by AI (Claude Opus 5), not reviewed by Author
 #[cfg(test)]
 mod tests {
-    use super::run_failed;
+    use super::{run_failed, unique_accounts};
+
+    #[test]
+    fn accounts_keep_the_order_they_were_given_in() {
+        let assume = |account: &str, role: &str| (account.parse().unwrap(), role.parse().unwrap());
+        let assumes = [
+            assume("333333333333", "Admin"),
+            assume("111111111111", "Admin"),
+            assume("333333333333", "ReadOnly"),
+            assume("222222222222", "Admin"),
+        ];
+        assert_eq!(
+            unique_accounts(&assumes),
+            ["333333333333", "111111111111", "222222222222"]
+        );
+    }
 
     #[test]
     fn one_failure_among_many_fails_the_run_by_default() {
