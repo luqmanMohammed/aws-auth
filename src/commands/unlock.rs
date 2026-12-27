@@ -1,5 +1,4 @@
-use crate::aws_sso::config::UnverifiedSsoConfig;
-use crate::aws_sso::{CREATE_TOKEN_LOCK_NAME, ConfigError};
+use crate::aws_sso::{CREATE_TOKEN_LOCK_NAME, ConfigError, load_config};
 use crate::utils::lockout::Lockout;
 use crate::utils::resolve_config_dir;
 use std::num::NonZeroU64;
@@ -18,8 +17,7 @@ pub enum Error {
 pub fn exec_unlock(config_dir: Option<&Path>) -> Result<(), Error> {
     let config_dir = resolve_config_dir(config_dir)?;
 
-    let config =
-        UnverifiedSsoConfig::from_config_file(&config_dir.join("config.json"))?.verify()?;
+    let config = load_config(&config_dir)?;
 
     let Some(threshold) = NonZeroU64::new(config.create_token_retry_threshold()) else {
         eprintln!("INFO: Locking is not enabled.");

@@ -215,13 +215,14 @@ struct AssumeInput {
     #[arg(short = ARG_SHORT_ROLE, long, requires="account", conflicts_with="alias")]
     role: Option<Role>,
 
-    /// Predefined alias for an account and role combination
+    /// Predefined alias for an account, role and region combination
     /// Use instead of specifying account and role separately
     #[arg(short = ARG_SHORT_ALIAS, long, conflicts_with="account", conflicts_with="role")]
     alias: Option<common::Alias>,
 }
 
-/// Who to sign in as: an account and role given directly, or an alias naming both.
+/// Who to sign in as: an account and role given directly, or an alias naming both and a
+/// region.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssumeTarget {
     Direct { account: AccountId, role: Role },
@@ -341,7 +342,7 @@ pub struct AssumeRoleArgs {
     pub session: RoleSessionArgs,
 
     /// AWS region to use for operations
-    /// Default: the alias's region if it has one, otherwise eu-west-2
+    /// Default: the alias's region; required without an alias, or if the alias has none
     #[arg(short = ARG_SHORT_REGION, long)]
     pub region: Option<Region>,
 }
@@ -450,8 +451,8 @@ pub enum Commands {
 
     /// Manage AWS account aliases
     ///
-    /// Create, update, remove, or list aliases that map to account ID and role combinations
-    /// for simplified credential access.
+    /// Create, update, remove, or list aliases that map to account ID, role and region
+    /// combinations for simplified credential access.
     Alias {
         #[clap(subcommand)]
         subcommand: Alias,
@@ -525,7 +526,7 @@ pub enum CoreCommands {
 
         /// Command and arguments to execute with AWS credentials
         /// Must be provided after -- separator
-        /// Example: aws-auth exec -a 123456789012 -r AdminRole -- aws s3 ls
+        /// Example: aws-auth exec -a 123456789012 -r AdminRole -R eu-west-2 -- aws s3 ls
         #[arg(trailing_var_arg = true)]
         arguments: Vec<String>,
     },
@@ -561,13 +562,13 @@ struct ClusterTargetInput {
     cluster: Option<ClusterName>,
 
     /// AWS region of the EKS cluster
-    /// Default: the alias's region if it has one, otherwise eu-west-2
+    /// Default: the alias's region; required without an alias, or if the alias has none
     #[arg(short = ARG_SHORT_REGION, long)]
     region: Option<Region>,
 }
 
 /// An EKS cluster named by a saved context, or given by who to sign in as, its name and region.
-/// Without a region, the alias's or the default one applies.
+/// Without a region, the alias's applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClusterTarget {
     Context(ContextName),
@@ -812,10 +813,10 @@ impl Eks {
 /// Subcommands for alias management
 #[derive(Subcommand)]
 pub enum Alias {
-    /// Create or update an alias for AWS account and role
+    /// Create or update an alias for an AWS account, role and region
     ///
-    /// Maps a user-friendly name to a specific AWS account ID and IAM role,
-    /// and optionally a region, for easier reference in subsequent commands.
+    /// Maps a user-friendly name to a specific AWS account ID, IAM role and
+    /// region, for easier reference in subsequent commands.
     Set {
         #[clap(flatten)]
         config: ConfigDirArgs,
@@ -831,10 +832,9 @@ pub enum Alias {
         #[arg(short = ARG_SHORT_ROLE, long)]
         role: Role,
 
-        /// AWS region to use with this alias when --region is not given
-        /// Default: none (eu-west-2 is used)
+        /// AWS region to use with this alias
         #[arg(short = ARG_SHORT_REGION, long)]
-        region: Option<Region>,
+        region: Region,
 
         /// Replace existing alias if one exists with the same name
         /// Default: false (prevents accidental overwrites)
@@ -945,8 +945,7 @@ pub struct BatchArgs {
     pub account_filter_regex: Option<String>,
 
     /// AWS region/s for operations (comma-separated list)
-    /// Default: [eu-west-2]
-    #[arg(short = ARG_SHORT_REGION, long, default_value = "eu-west-2")]
+    #[arg(short = ARG_SHORT_REGION, long)]
     pub regions: Unique<Region>,
 
     /// Number of concurrent operations to perform (at least 1)
@@ -1009,7 +1008,7 @@ pub enum Batch {
 
         /// Command and arguments to execute
         /// Must be provided after -- separator
-        /// Example: aws-auth batch exec -A prod-account -- aws s3 ls
+        /// Example: aws-auth batch exec -A prod-account -R eu-west-2 -- aws s3 ls
         #[arg(trailing_var_arg = true, required = true)]
         arguments: Vec<String>,
     },
@@ -1125,6 +1124,8 @@ mod tests {
             "exec",
             "-A",
             "prod,np,prod",
+            "-R",
+            "eu-west-2",
             "--",
             "true",
         ]);
@@ -1152,6 +1153,30 @@ mod tests {
         rejects(&[
             "aws-auth", "batch", "exec", "-r", "admin", "-R", "eu-west2", "--", "true",
         ]);
+    }
+
+    #[test]
+    fn batch_and_alias_set_require_a_region() {
+        let alias_set = [
+            "aws-auth",
+            "alias",
+            "set",
+            "np",
+            "-a",
+            "111111111111",
+            "-r",
+            "Admin",
+        ];
+        let batch = ["aws-auth", "batch", "exec", "-A", "np"];
+        for (args, trailing) in [(&alias_set[..], &[][..]), (&batch, &["--", "true"])] {
+            let parse =
+                |region: &[&str]| Cli::try_parse_from(args.iter().chain(region).chain(trailing));
+            let err = parse(&[])
+                .err()
+                .unwrap_or_else(|| panic!("{args:?} should be rejected"));
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{args:?}");
+            assert!(parse(&["-R", "eu-west-2"]).is_ok(), "{args:?}");
+        }
     }
 
     #[test]
@@ -1193,7 +1218,15 @@ mod tests {
     #[test]
     fn raw_output_cannot_be_combined_with_an_output_dir() {
         let parse = |args: &[&str]| {
-            let base = ["aws-auth", "batch", "exec", "-r", "admin"];
+            let base = [
+                "aws-auth",
+                "batch",
+                "exec",
+                "-r",
+                "admin",
+                "-R",
+                "eu-west-2",
+            ];
             Cli::try_parse_from(base.iter().chain(args).chain(&["--", "true"]))
                 .and_then(Cli::validate)
         };

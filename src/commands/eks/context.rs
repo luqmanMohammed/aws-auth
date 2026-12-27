@@ -148,7 +148,7 @@ pub fn exec_context(subcommand: EksContext, config_dir: &Path) -> Result<(), Err
             let cluster = Cluster {
                 account: identity.account.clone(),
                 role: identity.role.clone(),
-                region: identity.region,
+                region: identity.region.clone(),
                 name: cluster,
             };
 
