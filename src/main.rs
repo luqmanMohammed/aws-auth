@@ -74,9 +74,10 @@ fn run() -> Result<(), String> {
         Commands::Sso { subcommand } => exec_sso(subcommand).map_err(error_to_string)?,
         Commands::Batch { subcommand } => exec_batch(subcommand).map_err(error_to_string)?,
         Commands::Unlock { config } => exec_unlock(config.config_dir()).map_err(error_to_string)?,
-        Commands::Logout { config, cache_dir } => {
-            exec_logout(config.config_dir(), cache_dir.as_deref()).map_err(error_to_string)?
-        }
+        Commands::Logout {
+            config,
+            sso_cache_dir,
+        } => exec_logout(config.config_dir(), sso_cache_dir.as_deref()).map_err(error_to_string)?,
     }
     Ok(())
 }

@@ -491,8 +491,9 @@ pub enum Commands {
 
         /// Custom directory for storing SSO authentication tokens
         /// Default: Value specified for config-dir
-        #[arg(long)]
-        cache_dir: Option<PathBuf>,
+        // The alias is the flag's name up to 0.9.0.
+        #[arg(long, alias = "cache-dir")]
+        sso_cache_dir: Option<PathBuf>,
     },
 }
 
@@ -1459,6 +1460,17 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn logout_takes_the_sso_cache_dir_under_its_old_name_too() {
+        for flag in ["--sso-cache-dir", "--cache-dir"] {
+            let cli = Cli::try_parse_from(["aws-auth", "logout", flag, "/sso"]).unwrap();
+            let Commands::Logout { sso_cache_dir, .. } = cli.command else {
+                unreachable!("a logout command was parsed")
+            };
+            assert_eq!(sso_cache_dir.as_deref(), Some(Path::new("/sso")), "{flag}");
+        }
     }
 
     #[test]
