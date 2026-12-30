@@ -167,7 +167,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.0.6
+        uses: softprops/action-gh-release@v3.1.1
         with:
           files: dist/*
           generate_release_notes: true
