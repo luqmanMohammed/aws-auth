@@ -7,14 +7,15 @@ use serde::Serialize;
 use crate::cmd::{EvalOutputFormat, EvalShell};
 
 pub struct ExecEvalInputs<'a> {
-    pub region: &'a Region,
+    pub region: Option<&'a Region>,
     pub account: &'a AccountId,
     pub output: &'a EvalOutputFormat,
     pub shell: &'a EvalShell,
 }
 
 /// The shape AWS SDKs read from a `credential_process`, so `aws-auth eval -o json` can be one.
-/// Region is not part of it; SDKs ignore keys they do not know.
+/// Region is not part of it, and is left out when none was chosen; SDKs ignore keys they do
+/// not know.
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct CredentialProcess<'a> {
@@ -25,11 +26,16 @@ struct CredentialProcess<'a> {
     session_token: Option<&'a str>,
     expiration: Option<String>,
     account_id: &'a AccountId,
-    region: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<&'a str>,
 }
 
 impl<'a> CredentialProcess<'a> {
-    fn new(credentials: &'a Credentials, region: &'a Region, account_id: &'a AccountId) -> Self {
+    fn new(
+        credentials: &'a Credentials,
+        region: Option<&'a Region>,
+        account_id: &'a AccountId,
+    ) -> Self {
         Self {
             version: 1,
             access_key_id: credentials.access_key_id(),
@@ -37,7 +43,7 @@ impl<'a> CredentialProcess<'a> {
             session_token: credentials.session_token(),
             expiration: expiration(credentials),
             account_id,
-            region: region.as_str(),
+            region: region.map(Region::as_str),
         }
     }
 }
@@ -59,7 +65,7 @@ pub fn exec_eval(credentials: Credentials, exec_inputs: ExecEvalInputs) {
     }
 }
 
-fn shell_exports(credentials: &Credentials, region: &Region, shell: &EvalShell) -> String {
+fn shell_exports(credentials: &Credentials, region: Option<&Region>, shell: &EvalShell) -> String {
     let (prefix, quote) = match shell {
         EvalShell::Sh => ("export ", '\''),
         EvalShell::Powershell => ("$env:", '"'),
@@ -73,8 +79,10 @@ fn shell_exports(credentials: &Credentials, region: &Region, shell: &EvalShell) 
     if let Some(token) = credentials.session_token() {
         vars.push(("AWS_SESSION_TOKEN", token));
     }
-    vars.push(("AWS_REGION", region.as_str()));
-    vars.push(("AWS_DEFAULT_REGION", region.as_str()));
+    if let Some(region) = region {
+        vars.push(("AWS_REGION", region.as_str()));
+        vars.push(("AWS_DEFAULT_REGION", region.as_str()));
+    }
     if let Some(expiry) = &expiry {
         vars.push(("AWS_AUTH_SESSION_EXPIRATION", expiry));
     }
@@ -125,7 +133,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(CredentialProcess::new(
                 &credentials,
-                &region,
+                Some(&region),
                 &"111111111111".parse().unwrap()
             ))
             .unwrap(),
@@ -149,7 +157,7 @@ mod tests {
 
         let json = serde_json::to_value(CredentialProcess::new(
             &credentials,
-            &region,
+            Some(&region),
             &"111111111111".parse().unwrap(),
         ))
         .unwrap();
@@ -162,7 +170,7 @@ mod tests {
         let region: Region = "eu-west-2".parse().unwrap();
 
         assert_eq!(
-            shell_exports(&credentials(Some("token")), &region, &EvalShell::Sh),
+            shell_exports(&credentials(Some("token")), Some(&region), &EvalShell::Sh),
             "export AWS_ACCESS_KEY_ID='id'\n\
              export AWS_SECRET_ACCESS_KEY='secret'\n\
              export AWS_SESSION_TOKEN='token'\n\
@@ -177,7 +185,11 @@ mod tests {
         let region: Region = "eu-west-2".parse().unwrap();
 
         assert_eq!(
-            shell_exports(&credentials(Some("token")), &region, &EvalShell::Powershell),
+            shell_exports(
+                &credentials(Some("token")),
+                Some(&region),
+                &EvalShell::Powershell
+            ),
             "$env:AWS_ACCESS_KEY_ID=\"id\"\n\
              $env:AWS_SECRET_ACCESS_KEY=\"secret\"\n\
              $env:AWS_SESSION_TOKEN=\"token\"\n\
@@ -191,8 +203,23 @@ mod tests {
     fn no_session_token_line_without_a_token() {
         let region: Region = "eu-west-2".parse().unwrap();
 
-        let exports = shell_exports(&credentials(None), &region, &EvalShell::Sh);
+        let exports = shell_exports(&credentials(None), Some(&region), &EvalShell::Sh);
 
         assert!(!exports.contains("AWS_SESSION_TOKEN"), "{exports}");
+    }
+
+    #[test]
+    fn no_region_is_set_without_one() {
+        let credentials = credentials(Some("token"));
+        let exports = shell_exports(&credentials, None, &EvalShell::Sh);
+        assert!(!exports.contains("REGION"), "{exports}");
+
+        let json = serde_json::to_value(CredentialProcess::new(
+            &credentials,
+            None,
+            &"111111111111".parse().unwrap(),
+        ))
+        .unwrap();
+        assert!(json.get("Region").is_none(), "{json}");
     }
 }

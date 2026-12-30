@@ -10,7 +10,7 @@ use exec::ExecJob;
 use output::{AccountEnd, BatchOutput, Status, Target};
 use regex::Regex;
 
-use crate::common::{AccountId, Role};
+use crate::common::{AccountId, Region, Role};
 use crate::{
     aws_sso::{
         AwsSsoManagerError, CacheManager, CacheManagerError, ConfigError, ListingCache,
@@ -78,6 +78,34 @@ fn unique_accounts(assumes: &[(AccountId, Role)]) -> Vec<&AccountId> {
         .collect()
 }
 
+fn as_target((account_id, region): &(AccountId, Option<Region>)) -> Target<'_> {
+    Target {
+        account_id,
+        region: region.as_ref(),
+    }
+}
+
+/// What runs: every account in each region given, else every account with no region set. Each
+/// account once, in the order first given.
+fn run_targets(
+    assumes: &[(AccountId, Role)],
+    regions: Option<&[Region]>,
+) -> Vec<(AccountId, Option<Region>)> {
+    let accounts = unique_accounts(assumes).into_iter();
+    match regions {
+        Some(regions) => accounts
+            .flat_map(|account_id| {
+                regions
+                    .iter()
+                    .map(move |region| (account_id.clone(), Some(region.clone())))
+            })
+            .collect(),
+        None => accounts
+            .map(|account_id| (account_id.clone(), None))
+            .collect(),
+    }
+}
+
 pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     let output = match &subcommand {
         Batch::Exec {
@@ -103,73 +131,56 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     sso_manager.load_cache(session.sso.ignore_cache)?;
     let listing_cache = ListingCache::from_flags(session.sso.ignore_cache, session.refresh_list);
 
-    let grouped_possible_assumes: Vec<(AccountId, Role)> =
-        if let Some(ref aliases) = batch_args.aliases {
-            alias_provider.load_aliases()?;
-            let mut resolved = Vec::with_capacity(aliases.len());
-            let mut unknown: Vec<&str> = Vec::new();
-            for alias in aliases {
-                match alias_provider.get_alias(alias)? {
-                    Some(assume_identity) => resolved.push((
-                        assume_identity.account.clone(),
-                        assume_identity.role.clone(),
-                    )),
-                    None => unknown.push(alias.as_str()),
-                }
+    // An alias names only its account: the roles tried come from --role-order and the regions
+    // from --regions, as for every other way of choosing accounts.
+    let accounts: Vec<AccountId> = if let Some(ref aliases) = batch_args.aliases {
+        alias_provider.load_aliases()?;
+        let mut resolved = Vec::with_capacity(aliases.len());
+        let mut unknown: Vec<&str> = Vec::new();
+        for alias in aliases {
+            match alias_provider.get_alias(alias)? {
+                Some(entry) => resolved.push(entry.account.clone()),
+                None => unknown.push(alias.as_str()),
             }
-            if !unknown.is_empty() {
-                let _ = writeln!(
-                    io::stderr(),
-                    "WARN: {} of {} aliases did not resolve to an account and were skipped: {}",
-                    unknown.len(),
-                    aliases.len(),
-                    unknown.join(", ")
-                );
-            }
-            resolved
-        } else {
-            let role_order = batch_args
+        }
+        if !unknown.is_empty() {
+            let _ = writeln!(
+                io::stderr(),
+                "WARN: {} of {} aliases did not resolve to an account and were skipped: {}",
+                unknown.len(),
+                aliases.len(),
+                unknown.join(", ")
+            );
+        }
+        resolved
+    } else if let Some(account_ids) = &batch_args.account_ids {
+        account_ids.to_vec()
+    } else {
+        let regex = batch_args
+            .account_filter_regex
+            .as_ref()
+            .map(|pattern| Regex::new(&format!("^{pattern}")))
+            .transpose()?;
+        sso_manager
+            .list_accounts(listing_cache)?
+            .into_iter()
+            .filter(|ai| {
+                regex
+                    .as_ref()
+                    .is_none_or(|regex| ai.account_name().is_some_and(|name| regex.is_match(name)))
+            })
+            .filter_map(|ai| ai.account_id()?.parse::<AccountId>().ok())
+            .collect()
+    };
+    let grouped_possible_assumes: Vec<(AccountId, Role)> = accounts
+        .iter()
+        .flat_map(|account_id| {
+            batch_args
                 .role_order
-                .as_deref()
-                .ok_or(Error::MissingRequiredArg(
-                    "Missing required input role_order".to_string(),
-                ))?;
-            if let Some(account_ids) = &batch_args.account_ids {
-                account_ids
-                    .iter()
-                    .flat_map(|account_id| {
-                        role_order
-                            .iter()
-                            .map(move |role| (account_id.clone(), role.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            } else if let Some(account_name_regex) = &batch_args.account_filter_regex {
-                let regex = Regex::new(&format!("^{}", account_name_regex))?;
-
-                sso_manager
-                    .list_accounts(listing_cache)?
-                    .into_iter()
-                    .filter(|ai| ai.account_name().is_some_and(|name| regex.is_match(name)))
-                    .filter_map(|ai| ai.account_id()?.parse::<AccountId>().ok())
-                    .flat_map(|account_id| {
-                        role_order
-                            .iter()
-                            .map(move |role| (account_id.clone(), role.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                sso_manager
-                    .list_accounts(listing_cache)?
-                    .into_iter()
-                    .filter_map(|ai| ai.account_id()?.parse::<AccountId>().ok())
-                    .flat_map(|account_id| {
-                        role_order
-                            .iter()
-                            .map(move |role| (account_id.clone(), role.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            }
-        };
+                .iter()
+                .map(move |role| (account_id.clone(), role.clone()))
+        })
+        .collect();
 
     if grouped_possible_assumes.is_empty() {
         return Err(Error::NoAccountsTargeted);
@@ -205,9 +216,10 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
     // resolved under no role at all is silently missing from the run.
     let accounts = unique_accounts(&grouped_possible_assumes);
     let targeted = accounts.len();
-    let (resolved, skipped): (Vec<&AccountId>, Vec<&AccountId>) = accounts
+    let skipped: Vec<&AccountId> = accounts
         .into_iter()
-        .partition(|account_id| credentials_map.contains_key(account_id));
+        .filter(|account_id| !credentials_map.contains_key(account_id))
+        .collect();
     if !skipped.is_empty() {
         let _ = writeln!(
             io::stderr(),
@@ -221,17 +233,19 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 .join(", ")
         );
     }
-    for account_id in &skipped {
-        for region in batch_args.regions.iter() {
-            output
-                .record(
-                    Target { account_id, region },
-                    None,
-                    &AccountEnd::not_run(Status::Unresolved),
-                    None,
-                )
-                .map_err(Error::Results)?;
-        }
+    let targets = run_targets(&grouped_possible_assumes, batch_args.regions.as_deref());
+    for target in targets
+        .iter()
+        .filter(|(account_id, _)| !credentials_map.contains_key(account_id))
+    {
+        output
+            .record(
+                as_target(target),
+                None,
+                &AccountEnd::not_run(Status::Unresolved),
+                None,
+            )
+            .map_err(Error::Results)?;
     }
     if credentials_map.is_empty() {
         return Err(Error::NoCredentialsResolved(targeted));
@@ -251,17 +265,16 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
                 .first()
                 .ok_or(Error::MissingRequiredArg("Missing program".to_string()))?;
 
-            let jobs: Vec<_> = resolved
-                .into_iter()
-                .flat_map(|account_id| {
-                    let (role, credentials) = &credentials_map[account_id];
-                    let (arguments, output) = (&arguments, &output);
-                    batch_args.regions.iter().map(move |region| ExecJob {
-                        target: Target { account_id, region },
+            let jobs: Vec<_> = targets
+                .iter()
+                .filter_map(|target| {
+                    let (role, credentials) = credentials_map.get(&target.0)?;
+                    Some(ExecJob {
+                        target: as_target(target),
                         role,
-                        arguments,
+                        arguments: &arguments,
                         credentials,
-                        output,
+                        output: &output,
                     })
                 })
                 .collect();
@@ -316,11 +329,60 @@ pub fn exec_batch(subcommand: Batch) -> Result<(), Error> {
 // Tests were written by AI (Claude Opus 5), not reviewed by Author
 #[cfg(test)]
 mod tests {
-    use super::{run_failed, unique_accounts};
+    use super::{run_failed, run_targets, unique_accounts};
+    use crate::common::{AccountId, Region, Role};
+
+    fn assume(account: &str, role: &str) -> (AccountId, Role) {
+        (account.parse().unwrap(), role.parse().unwrap())
+    }
+
+    fn names(targets: &[(AccountId, Option<Region>)]) -> Vec<String> {
+        targets
+            .iter()
+            .map(|(account, region)| match region {
+                Some(region) => format!("{account}-{region}"),
+                None => account.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn given_regions_run_every_account_in_each() {
+        let assumes = [
+            assume("111111111111", "Admin"),
+            assume("111111111111", "ReadOnly"),
+            assume("222222222222", "Admin"),
+        ];
+        let regions: Vec<Region> = ["eu-west-2", "us-east-1"]
+            .iter()
+            .map(|region| region.parse().unwrap())
+            .collect();
+        assert_eq!(
+            names(&run_targets(&assumes, Some(&regions))),
+            [
+                "111111111111-eu-west-2",
+                "111111111111-us-east-1",
+                "222222222222-eu-west-2",
+                "222222222222-us-east-1",
+            ]
+        );
+    }
+
+    #[test]
+    fn without_regions_every_account_runs_once_with_none() {
+        let assumes = [
+            assume("111111111111", "Admin"),
+            assume("111111111111", "ReadOnly"),
+            assume("222222222222", "Admin"),
+        ];
+        assert_eq!(
+            names(&run_targets(&assumes, None)),
+            ["111111111111", "222222222222"]
+        );
+    }
 
     #[test]
     fn accounts_keep_the_order_they_were_given_in() {
-        let assume = |account: &str, role: &str| (account.parse().unwrap(), role.parse().unwrap());
         let assumes = [
             assume("333333333333", "Admin"),
             assume("111111111111", "Admin"),

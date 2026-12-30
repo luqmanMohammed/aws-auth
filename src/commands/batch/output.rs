@@ -22,17 +22,22 @@ pub enum Status {
     Unresolved,
 }
 
-/// One account in one region: what a job runs against, and the name its output goes by.
+/// One account, in a region or with none set: what a job runs against, and the name its output
+/// goes by.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target<'a> {
     pub account_id: &'a AccountId,
-    pub region: &'a Region,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<&'a Region>,
 }
 
 impl std::fmt::Display for Target<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}-{}", self.account_id, self.region)
+        match self.region {
+            Some(region) => write!(f, "{}-{region}", self.account_id),
+            None => write!(f, "{}", self.account_id),
+        }
     }
 }
 
@@ -40,7 +45,8 @@ impl std::fmt::Display for Target<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct AccountStart {
     pub account_id: AccountId,
-    pub region: Region,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<Region>,
     pub role: Role,
 }
 
@@ -269,7 +275,7 @@ mod tests {
             .record(
                 Target {
                     account_id: &"111111111111".parse().unwrap(),
-                    region: &"eu-west-2".parse().unwrap(),
+                    region: Some(&"eu-west-2".parse().unwrap()),
                 },
                 Some(&"AdminRole".parse().unwrap()),
                 &failed,
@@ -280,7 +286,18 @@ mod tests {
             .record(
                 Target {
                     account_id: &"222222222222".parse().unwrap(),
-                    region: &"us-east-1".parse().unwrap(),
+                    region: Some(&"us-east-1".parse().unwrap()),
+                },
+                None,
+                &AccountEnd::not_run(Status::Unresolved),
+                None,
+            )
+            .unwrap();
+        output
+            .record(
+                Target {
+                    account_id: &"333333333333".parse().unwrap(),
+                    region: None,
                 },
                 None,
                 &AccountEnd::not_run(Status::Unresolved),
@@ -303,6 +320,10 @@ mod tests {
                 serde_json::json!({
                     "accountId": "222222222222",
                     "region": "us-east-1",
+                    "status": "unresolved",
+                }),
+                serde_json::json!({
+                    "accountId": "333333333333",
                     "status": "unresolved",
                 }),
             ]

@@ -13,7 +13,7 @@ use crate::aws::eks::{EksApi, EksSdkAdapter};
 use crate::aws_sso::{AwsSsoManagerError, ConfigError, build_sso_mgr_cached};
 use crate::cmd::{ClusterTarget, Eks, EksTargetArgs, RoleSessionArgs};
 use crate::commands::alias::providers::{AliasProviderError, build_alias_provider};
-use crate::commands::assume::{ResolveError, resolve_assume_identifier};
+use crate::commands::assume::{ResolveError, resolve_assume_identifier_in_region};
 use crate::commands::listing;
 use crate::common::ClusterName;
 use crate::utils::{private_fs, process, resolve_config_dir};
@@ -153,7 +153,8 @@ fn resolve<'a>(args: &'a EksTargetArgs, config_dir: &Path) -> Result<ResolvedTar
             region,
         } => {
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(&mut alias_provider, assume, region.as_ref())?;
+            let identity =
+                resolve_assume_identifier_in_region(&mut alias_provider, assume, region.as_ref())?;
             Ok(ResolvedTarget::Direct {
                 cluster: Cluster {
                     account: identity.account,

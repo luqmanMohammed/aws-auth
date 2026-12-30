@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
-pub struct AssumeIdentifier {
+/// Who to sign in as, and the region chosen for it: optional unless a command needs one.
+pub struct AssumeIdentifier<R = Option<Region>> {
     pub account: AccountId,
     pub role: Role,
-    pub region: Region,
+    pub region: R,
 }
 
 /// A string that is only built through its `FromStr`, so whatever that checks holds for every
@@ -125,7 +126,7 @@ impl FromStr for Role {
 }
 
 checked_string!(
-    /// A user-chosen name for an account, role and region.
+    /// A user-chosen name for an account and role, and optionally a region.
     Alias
 );
 

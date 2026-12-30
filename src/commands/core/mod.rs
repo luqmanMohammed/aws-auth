@@ -54,7 +54,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             eval::exec_eval(
                 credentials,
                 ExecEvalInputs {
-                    region: &assume_identity.region,
+                    region: assume_identity.region.as_ref(),
                     account: &assume_identity.account,
                     output,
                     shell,
@@ -65,7 +65,7 @@ pub fn exec_core_commands(command: &CoreCommands) -> Result<(), Error> {
             exec::exec_exec(
                 credentials,
                 ExecExecInputs {
-                    region: &assume_identity.region,
+                    region: assume_identity.region.as_ref(),
                     arguments,
                 },
             )?;
