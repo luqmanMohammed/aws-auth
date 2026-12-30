@@ -14,7 +14,6 @@ pub struct AliasEntry {
     #[serde(rename = "accountId")]
     pub account: AccountId,
     pub role: Role,
-    /// Always set by `alias set`; absent only in an alias saved before that was required.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<Region>,
 }
@@ -29,7 +28,7 @@ pub trait ProvideAliases {
         alias: Alias,
         account: AccountId,
         role: Role,
-        region: Region,
+        region: Option<Region>,
     ) -> Result<(), Self::Error>;
     fn unset_alias(&mut self, alias: &Alias) -> Result<(), Self::Error>;
 }
@@ -94,14 +93,14 @@ pub mod json_alias_provider {
             alias: Alias,
             account: AccountId,
             role: Role,
-            region: Region,
+            region: Option<Region>,
         ) -> Result<(), Self::Error> {
             self.aliases.insert(
                 alias,
                 AliasEntry {
                     account,
                     role,
-                    region: Some(region),
+                    region,
                 },
             );
             self.save_aliases()

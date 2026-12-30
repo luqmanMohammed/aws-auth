@@ -5,7 +5,7 @@ use crate::aws::eks::EksSdkAdapter;
 use crate::aws_sso::build_sso_mgr_cached;
 use crate::cmd::{EksContext, FormatArgs, RoleSessionArgs};
 use crate::commands::alias::providers::build_alias_provider;
-use crate::commands::assume::resolve_assume_identifier;
+use crate::commands::assume::resolve_assume_identifier_in_region;
 use crate::commands::listing;
 use crate::utils::{formatters::Column, select};
 use std::path::Path;
@@ -110,7 +110,7 @@ pub fn exec_context(subcommand: EksContext, config_dir: &Path) -> Result<(), Err
             }
 
             let mut alias_provider = build_alias_provider(config_dir);
-            let identity = resolve_assume_identifier(
+            let identity = resolve_assume_identifier_in_region(
                 &mut alias_provider,
                 &assume.target,
                 assume.region.as_ref(),

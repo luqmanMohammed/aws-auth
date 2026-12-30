@@ -58,8 +58,10 @@ impl ExecJob<'_> {
         let mut command = Command::new(program);
         command.args(&self.arguments[1..]);
         command.env("AWS_ACCOUNT_ID", self.target.account_id.as_str());
-        command.env("AWS_REGION", self.target.region.as_str());
-        command.env("AWS_DEFAULT_REGION", self.target.region.as_str());
+        if let Some(region) = self.target.region {
+            command.env("AWS_REGION", region.as_str());
+            command.env("AWS_DEFAULT_REGION", region.as_str());
+        }
         command.env("AWS_ACCESS_KEY_ID", self.credentials.access_key_id());
         command.env(
             "AWS_SECRET_ACCESS_KEY",
@@ -80,7 +82,7 @@ impl ExecJob<'_> {
         command.stdin(Stdio::null());
         let start = AccountStart {
             account_id: self.target.account_id.clone(),
-            region: self.target.region.clone(),
+            region: self.target.region.cloned(),
             role: self.role.clone(),
         };
         let capture = match mux.capture_process(&self.target.to_string(), start) {
@@ -171,7 +173,7 @@ mod tests {
         ExecJob {
             target: Target {
                 account_id: &ACCOUNT,
-                region: &REGION,
+                region: Some(&REGION),
             },
             role: &ROLE,
             credentials: &CREDENTIALS,
@@ -259,5 +261,22 @@ mod tests {
         };
         assert_eq!(region_of("AWS_REGION"), Some("eu-west-2".as_ref()));
         assert_eq!(region_of("AWS_DEFAULT_REGION"), Some("eu-west-2".as_ref()));
+    }
+
+    #[test]
+    fn no_region_variable_is_set_without_a_region() {
+        let output = BatchOutput::new(&OutputMode::None, None).unwrap();
+        let arguments = sh("true");
+        let mut job = job(&output, &arguments);
+        job.target.region = None;
+        let command = job.command().unwrap();
+
+        assert!(
+            command
+                .get_envs()
+                .all(|(key, _)| key != "AWS_REGION" && key != "AWS_DEFAULT_REGION"),
+            "{:?}",
+            command.get_envs().collect::<Vec<_>>()
+        );
     }
 }

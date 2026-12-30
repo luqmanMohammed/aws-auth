@@ -73,7 +73,7 @@ impl std::fmt::Display for OutputFormat {
 /// Defines output format options for eval command results
 #[derive(clap::ValueEnum, Clone, Debug)]
 pub enum EvalOutputFormat {
-    /// JSON in the credential_process format, plus Region
+    /// JSON in the credential_process format, plus Region when there is one
     Json,
     /// Plain text formatted output for shell readability
     Eval,
@@ -215,14 +215,14 @@ struct AssumeInput {
     #[arg(short = ARG_SHORT_ROLE, long, requires="account", conflicts_with="alias")]
     role: Option<Role>,
 
-    /// Predefined alias for an account, role and region combination
+    /// Predefined alias for an account and role, and optionally a region
     /// Use instead of specifying account and role separately
     #[arg(short = ARG_SHORT_ALIAS, long, conflicts_with="account", conflicts_with="role")]
     alias: Option<common::Alias>,
 }
 
-/// Who to sign in as: an account and role given directly, or an alias naming both and a
-/// region.
+/// Who to sign in as: an account and role given directly, or an alias naming both and
+/// optionally a region.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssumeTarget {
     Direct { account: AccountId, role: Role },
@@ -342,7 +342,6 @@ pub struct AssumeRoleArgs {
     pub session: RoleSessionArgs,
 
     /// AWS region to use for operations
-    /// Default: the alias's region; required without an alias, or if the alias has none
     #[arg(short = ARG_SHORT_REGION, long)]
     pub region: Option<Region>,
 }
@@ -451,8 +450,8 @@ pub enum Commands {
 
     /// Manage AWS account aliases
     ///
-    /// Create, update, remove, or list aliases that map to account ID, role and region
-    /// combinations for simplified credential access.
+    /// Create, update, remove, or list aliases that map to an account ID and role, and
+    /// optionally a region, for simplified credential access.
     Alias {
         #[clap(subcommand)]
         subcommand: Alias,
@@ -527,7 +526,7 @@ pub enum CoreCommands {
 
         /// Command and arguments to execute with AWS credentials
         /// Must be provided after -- separator
-        /// Example: aws-auth exec -a 123456789012 -r AdminRole -R eu-west-2 -- aws s3 ls
+        /// Example: aws-auth exec -a 123456789012 -r AdminRole -- aws s3 ls
         #[arg(trailing_var_arg = true)]
         arguments: Vec<String>,
     },
@@ -814,10 +813,10 @@ impl Eks {
 /// Subcommands for alias management
 #[derive(Subcommand)]
 pub enum Alias {
-    /// Create or update an alias for an AWS account, role and region
+    /// Create or update an alias for an AWS account and role, and optionally a region
     ///
-    /// Maps a user-friendly name to a specific AWS account ID, IAM role and
-    /// region, for easier reference in subsequent commands.
+    /// Maps a user-friendly name to a specific AWS account ID and IAM role, and
+    /// optionally a region, for easier reference in subsequent commands.
     Set {
         #[clap(flatten)]
         config: ConfigDirArgs,
@@ -833,9 +832,9 @@ pub enum Alias {
         #[arg(short = ARG_SHORT_ROLE, long)]
         role: Role,
 
-        /// AWS region to use with this alias
+        /// AWS region to associate with this alias
         #[arg(short = ARG_SHORT_REGION, long)]
-        region: Region,
+        region: Option<Region>,
 
         /// Replace existing alias if one exists with the same name
         /// Default: false (prevents accidental overwrites)
@@ -935,9 +934,10 @@ pub struct BatchArgs {
     /// IAM roles to attempt in priority order (comma-separated list)
     /// First successful role will be used for operations
     #[arg(short = ARG_SHORT_ROLE, long)]
-    pub role_order: Option<Unique<Role>>,
+    pub role_order: Unique<Role>,
 
     /// Target accounts by configured aliases (comma-separated list)
+    /// Only each alias's account is used: roles come from --role-order and regions from --regions
     #[arg(short = ARG_SHORT_ALIAS, long)]
     pub aliases: Option<Unique<common::Alias>>,
 
@@ -945,9 +945,9 @@ pub struct BatchArgs {
     #[arg(short = ARG_SHORT_ACCOUNT_FILTER_REGEX, long)]
     pub account_filter_regex: Option<String>,
 
-    /// AWS region/s for operations (comma-separated list)
+    /// AWS region/s for operations (comma-separated list); every account runs in each
     #[arg(short = ARG_SHORT_REGION, long)]
-    pub regions: Unique<Region>,
+    pub regions: Option<Unique<Region>>,
 
     /// Number of concurrent operations to perform (at least 1)
     /// Default: 1 (sequential processing)
@@ -1009,7 +1009,7 @@ pub enum Batch {
 
         /// Command and arguments to execute
         /// Must be provided after -- separator
-        /// Example: aws-auth batch exec -A prod-account -R eu-west-2 -- aws s3 ls
+        /// Example: aws-auth batch exec -A prod-account -r AdminRole -R eu-west-2 -- aws s3 ls
         #[arg(trailing_var_arg = true, required = true)]
         arguments: Vec<String>,
     },
@@ -1116,8 +1116,8 @@ mod tests {
             .map(AccountId::as_str)
             .collect();
         assert_eq!(accounts, ["111111111111", "222222222222"]);
-        assert_eq!(*by_account.role_order.unwrap(), ["Admin", "ReadOnly"]);
-        assert_eq!(by_account.regions.len(), 1);
+        assert_eq!(*by_account.role_order, ["Admin", "ReadOnly"]);
+        assert_eq!(*by_account.regions.unwrap(), ["eu-west-2"]);
 
         let by_alias = batch(&[
             "aws-auth",
@@ -1125,8 +1125,8 @@ mod tests {
             "exec",
             "-A",
             "prod,np,prod",
-            "-R",
-            "eu-west-2",
+            "-r",
+            "Admin",
             "--",
             "true",
         ]);
@@ -1157,25 +1157,29 @@ mod tests {
     }
 
     #[test]
-    fn batch_and_alias_set_require_a_region() {
-        let alias_set = [
-            "aws-auth",
-            "alias",
-            "set",
-            "np",
-            "-a",
-            "111111111111",
-            "-r",
-            "Admin",
-        ];
-        let batch = ["aws-auth", "batch", "exec", "-A", "np"];
-        for (args, trailing) in [(&alias_set[..], &[][..]), (&batch, &["--", "true"])] {
-            let parse =
-                |region: &[&str]| Cli::try_parse_from(args.iter().chain(region).chain(trailing));
-            let err = parse(&[])
-                .err()
-                .unwrap_or_else(|| panic!("{args:?} should be rejected"));
-            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{args:?}");
+    fn alias_set_eval_exec_and_batch_take_an_optional_region() {
+        for (args, trailing) in [
+            (
+                &["alias", "set", "np", "-a", "111111111111", "-r", "Admin"][..],
+                &[][..],
+            ),
+            (&["eval", "-a", "111111111111", "-r", "Admin"], &[]),
+            (&["exec", "-A", "np"], &["--", "true"]),
+            (
+                &["batch", "exec", "-A", "np", "-r", "Admin"],
+                &["--", "true"],
+            ),
+        ] {
+            let parse = |region: &[&str]| {
+                Cli::try_parse_from(
+                    ["aws-auth"]
+                        .iter()
+                        .chain(args)
+                        .chain(region)
+                        .chain(trailing),
+                )
+            };
+            assert!(parse(&[]).is_ok(), "{args:?}");
             assert!(parse(&["-R", "eu-west-2"]).is_ok(), "{args:?}");
         }
     }

@@ -8,26 +8,27 @@ It keeps one SSO session in a local cache and exchanges it for short-lived role
 credentials on demand, so you sign in through the browser about as often as your
 Identity Center session duration requires and not once per command.
 
-- [Install](#install)
-- [Getting started](#getting-started)
-- [Commands](#commands)
-  - [eval](#eval)
-  - [exec](#exec)
-  - [eks](#eks)
-    - [eks context](#eks-context)
-    - [eks exec](#eks-exec)
-    - [eks kubeconfig](#eks-kubeconfig)
-    - [eks token](#eks-token)
-  - [batch exec](#batch-exec)
-  - [Output formats](#output-formats)
-- [Shell integration](#shell-integration)
-- [Configuration](#configuration)
-- [Keyring-protected cache](#keyring-protected-cache)
-- [Headless hosts](#headless-hosts)
-- [Rate limiting](#rate-limiting)
-- [Notes on behaviour](#notes-on-behaviour)
-- [Development](#development)
-- [Licence](#licence)
+- [aws-auth](#aws-auth)
+  - [Install](#install)
+  - [Getting started](#getting-started)
+  - [Commands](#commands)
+    - [eval](#eval)
+    - [exec](#exec)
+    - [eks](#eks)
+      - [eks context](#eks-context)
+      - [eks exec](#eks-exec)
+      - [eks kubeconfig](#eks-kubeconfig)
+      - [eks token](#eks-token)
+    - [batch exec](#batch-exec)
+    - [Output formats](#output-formats)
+  - [Shell integration](#shell-integration)
+  - [Configuration](#configuration)
+  - [Keyring-protected cache](#keyring-protected-cache)
+  - [Headless hosts](#headless-hosts)
+  - [Rate limiting](#rate-limiting)
+  - [Notes on behaviour](#notes-on-behaviour)
+  - [Development](#development)
+  - [Licence](#licence)
 
 ## Install
 
@@ -79,15 +80,16 @@ one opens a browser to authorize the device, and later ones reuse the cached ses
 
 ```sh
 # run one command with credentials
-aws-auth exec -a 111111111111 -r AdminRole -R eu-west-2 -- aws s3 ls
+aws-auth exec -a 111111111111 -r AdminRole -- aws s3 ls
 
 # load credentials into the current shell
-eval "$(aws-auth eval -a 111111111111 -r AdminRole -R eu-west-2)"
+eval "$(aws-auth eval -a 111111111111 -r AdminRole)"
 
 # save some typing
-aws-auth alias set prod -a 111111111111 -r AdminRole -R eu-west-2
+aws-auth alias set prod -a 111111111111 -r AdminRole
 aws-auth exec -A prod -- aws s3 ls
-aws-auth exec -A prod -R us-east-1 -- aws s3 ls   # in another region
+aws-auth alias set prod-eu -a 111111111111 -r AdminRole -R eu-west-2   # with its own region
+aws-auth exec -A prod-eu -R us-east-1 -- aws s3 ls   # in another region
 aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interactively
 ```
 
@@ -99,7 +101,7 @@ aws-auth exec -A "$(aws-auth alias list -s)" -- aws s3 ls   # pick one interacti
 | `eval` | Print `export AWS_…` lines (or JSON) for shell evaluation |
 | `exec` | Run a command with credentials in its environment |
 | `eks` | `token` / `kubeconfig` / `exec` / `context` for EKS clusters |
-| `alias` | `set` / `unset` / `list` short names for an account, role and region |
+| `alias` | `set` / `unset` / `list` short names for an account and role, and optionally a region |
 | `sso` | `list-accounts` / `list-account-roles` available to you |
 | `batch exec` | Run a command across many accounts, optionally in parallel |
 | `unlock` | Clear the create-token lock (see [Rate limiting](#rate-limiting)) |
@@ -112,7 +114,7 @@ Every credential-taking command accepts either `-a <account-id> -r <role>` or
 | --- | --- |
 | `-C`, `--config-dir` | Config directory. Also read from `AWS_AUTH_CONFIG_DIR`. Defaults to `~/.aws-auth` |
 | `--sso-cache-dir` | Where the SSO session is cached. Defaults to the config directory |
-| `-R`, `--region` | AWS region for the credentials. Defaults to the alias's region, and is required without an alias. `batch` always requires it, as a list named `--regions`, and does not use the regions of aliases |
+| `-R`, `--region` | AWS region, exported as `AWS_REGION` and `AWS_DEFAULT_REGION`. Defaults to the alias's region, except in `batch`. Optional for `eval`, `exec` and `batch`, which set no region without one, leaving the one your shell or AWS config chooses. `eks` requires one to find the cluster. `batch` takes a list, as `--regions`, and runs every account in each |
 | `-t`, `--refresh-sts-token` | Ignore the cached role credentials and fetch new ones |
 | `-i`, `--ignore-cache` | Ignore every cache, including the SSO client registration, forcing a new device authorization |
 
@@ -123,8 +125,7 @@ and a short flag means the same long flag in every command, or its list form in 
 Account IDs (12 digits), regions (such as `eu-west-2` or `us-gov-west-1`) and EKS cluster
 names are checked as they are parsed, so a typo fails before anything signs in.
 
-There is no default region. An alias saved without one, by 0.9.0 or earlier, still loads, but
-needs `-R` each time until you save it again with `alias set -R <region> --overwrite`.
+There is no default region: aws-auth never picks one nobody chose.
 
 ### eval
 
@@ -133,8 +134,9 @@ eval "$(aws-auth eval -A prod)"          # export AWS_… (PowerShell $env:… o
 aws-auth eval -A prod --output json      # credential_process JSON
 ```
 
-Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`,
-`AWS_DEFAULT_REGION` and `AWS_AUTH_SESSION_EXPIRATION`.
+Sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and
+`AWS_AUTH_SESSION_EXPIRATION`, plus `AWS_REGION` and `AWS_DEFAULT_REGION` when a region is
+given or the alias has one.
 
 The syntax follows the platform: `sh` (`export`) on macOS and Linux, `powershell` (`$env:`) on
 Windows. `--shell` picks the other one, such as `--shell sh` for Git Bash on Windows or
@@ -143,7 +145,7 @@ Windows. `--shell` picks the other one, such as `--shell sh` for Git Bash on Win
 `--output json` prints the
 [`credential_process`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html)
 format (`Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`,
-`AccountId`) plus `Region`, which SDKs ignore. So any AWS SDK or the AWS CLI can get
+`AccountId`) plus `Region` when there is one, which SDKs ignore. So any AWS SDK or the AWS CLI can get
 credentials from aws-auth directly:
 
 ```ini
@@ -252,25 +254,29 @@ accepts; default 14m20s).
 
 ```sh
 # every account you can see, trying each role in order until one works
-aws-auth batch exec -r AdminRole,ReadOnly -R eu-west-2 -p 8 -- aws sts get-caller-identity
+aws-auth batch exec -r AdminRole,ReadOnly -p 8 -- aws sts get-caller-identity
 
 # a subset, by id, alias, or account-name regex
-aws-auth batch exec -a 111111111111,222222222222 -r AdminRole -R eu-west-2 -- aws s3 ls
-aws-auth batch exec -A prod,staging -R eu-west-2 -- aws s3 ls
-aws-auth batch exec -f '^prod-' -r AdminRole -R eu-west-2 -- aws s3 ls
+aws-auth batch exec -a 111111111111,222222222222 -r AdminRole -- aws s3 ls
+aws-auth batch exec -A prod,staging -r AdminRole -- aws s3 ls   # only the aliases' accounts
+aws-auth batch exec -f '^prod-' -r AdminRole -- aws s3 ls
 
 # every account in each of several regions
-aws-auth batch exec -A prod,staging -R eu-west-2,us-east-1 -- aws ec2 describe-vpcs
+aws-auth batch exec -A prod,staging -r AdminRole -R eu-west-2,us-east-1 -- aws ec2 describe-vpcs
 
 # stop dispatching accounts once one of them fails
-aws-auth batch exec -F -A prod,staging -R eu-west-2 -- ./migrate.sh
+aws-auth batch exec -F -A prod,staging -r AdminRole -- ./migrate.sh
 ```
 
 `-a`, `-r`, `-A` and `-R` each take one comma-separated list, given once; a repeated entry
-is dropped, keeping the first. With several regions every account runs once per region, and
-each run is named `<account>-<region>` in the output below.
+is dropped, keeping the first. `-r` is required, whichever way the accounts are chosen: `-A`
+uses only each alias's account, never its saved role or region. With `-R` every account runs
+once per region given, and each run is named `<account>-<region>` in the output below. Without
+it each account runs once with no region set, named `<account>`, and `region` is left out of
+the JSON below.
 
-Each child additionally gets `AWS_ACCOUNT_ID` and `AWS_REGION`. Accounts that resolve under no
+Each child additionally gets `AWS_ACCOUNT_ID`, plus `AWS_REGION` and `AWS_DEFAULT_REGION` when
+it runs in a region. Accounts that resolve under no
 role are reported on stderr, and the command fails if none resolved at all. `-d` adds progress
 logging.
 
@@ -308,7 +314,7 @@ and `error`.
 aws-auth batch exec -m tag -r ReadOnly -R eu-west-2 -- aws s3 ls | grep my-bucket
 aws-auth batch exec -m json -r ReadOnly -R eu-west-2 -- aws sts get-caller-identity \
   | jq -r 'select(.end.status=="ok") | .stdout | fromjson | .Arn'
-aws-auth batch exec -m none -D out -F -A prod,staging -R eu-west-2 -- ./migrate.sh
+aws-auth batch exec -m none -D out -F -A prod,staging -r AdminRole -R eu-west-2 -- ./migrate.sh
 ```
 
 **Any account whose command fails makes aws-auth exit non-zero**, and each failure is
