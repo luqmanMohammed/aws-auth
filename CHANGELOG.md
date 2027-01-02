@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.9.0...v0.10.0) - 2027-01-02
+
+### Added
+
+- make region optional for eval, exec, batch and alias set ([#70](https://github.com/luqmanMohammed/aws-auth/pull/70))
+- [**breaking**] require a region from --region or the alias; aliases saved without one and batch now need -R
+- *(alias)* add support to save region part of alias
+
+### Changed
+
+- share one listing renderer across alias, sso and eks context
+- remove unneeded clones
+- own AssumeIdentifier and ResolveError, pass common::Region instead of the SDK type
+- refactor (alias): move alias_provider under command/alias
+
+### Dependencies
+
+- *(deps)* bump the actions group with 2 updates
+- *(deps)* bump the cargo group with 3 updates
+- *(deps)* bump the aws-sdk group with 5 updates
+
+### Fixed
+
+- *(logout)* accept --sso-cache-dir like the other commands
+- *(batch)* run accounts in the order given
+
 ## [0.9.0](https://github.com/luqmanMohammed/aws-auth/compare/v0.8.0...v0.9.0) - 2026-12-22
 
 ### Added
